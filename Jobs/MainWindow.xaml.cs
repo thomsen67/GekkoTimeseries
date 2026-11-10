@@ -38,11 +38,6 @@ namespace Jobs
         {
             if (watcher == null)
             {
-                if (string.IsNullOrWhiteSpace(settings.RepoUrl))
-                {
-                    MessageBox.Show(this, "Set RepoUrl in " + settings.SourceFile, "Jobs");
-                    return;
-                }
                 var w = new Watcher(settings);
                 w.StatusChanged += t => Ui(() => StatusText.Text = t);
                 w.LogLine += t => Ui(() => AddLog(t));

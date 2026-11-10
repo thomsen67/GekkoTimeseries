@@ -8,6 +8,7 @@
 //   SharedRoot\state\<sha>.job     one line with the job's status (written only by the claim holder)
 //   SharedRoot\state\<sha>.skip    merge commit without .gcm changes
 //   SharedRoot\state\status.lock   short lock while jobs.csv / status.html are rewritten
+//   SharedRoot\state\queue.txt     commits waiting to be run, as seen at the latest check
 //   SharedRoot\<yyyymmddhhmm_sha8>  the snapshot that Gekko runs in
 //   SharedRoot\jobs.csv, status.html, status.css
 //
@@ -25,6 +26,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Net;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -37,23 +39,26 @@ namespace Jobs
     // Settings
     // =====================================================================
 
-    // Defaults here, overridden by Jobs.yaml (next to Jobs.exe, or the file given as first argument).
+    // Every setting must be given in Jobs.yaml (next to Jobs.exe, or the file given as first argument);
+    // there are no defaults. Load() stops with a list of what is missing.
     public class JobSettings
     {
-        public string RepoUrl { get; set; } = null; //https://dev.azure.com/ORG/PROJECT/_git/REPO, Azure DevOps clone URL
-        public string Branch { get; set; } = null; //"origin/staging"
-        public string SharedRoot { get; set; } = null; // @"\\server\share\Jobs", shared by all jobbers
-        public string GekkosRoot { get; set; } = null; //@"\\server\share\Gekkos", contains [3.3.5-2026-10-26] etc.
-        public string GekkoExeName { get; set; } = null; //Gekko.exe
-        public string ConfigFileName { get; set; } = null; //config.gcm, in the root of the snapshot
-        public string LocalDir { get; set; } = null; //@"%LOCALAPPDATA%\Jobs", this user's git clone and log
-        public int? MaxHistory { get; set; } = null; //30, merge commits back to consider
-        public int? PollMinutes { get; set; } = null; //2
-        public int? JobTimeoutMinutes { get; set; } = null; //123
+        public string RepoUrl { get; set; } = null!;        // https://dev.azure.com/ORG/PROJECT/_git/REPO, Azure DevOps clone URL
+        public string Branch { get; set; } = null!;         // origin/staging
+        public string SharedRoot { get; set; } = null!;     // \\server\share\Jobs, shared by all jobbers
+        public string GekkosRoot { get; set; } = null!;     // \\server\share\Gekkos, contains [3.3.5-2026-10-26] etc.
+        public string GekkoExeName { get; set; } = null!;   // Gekko.exe
+        public string ConfigFileName { get; set; } = null!; // config.gcm, in the root of the snapshot
+        public string LocalDir { get; set; } = null!;       // %LOCALAPPDATA%\Jobs, this user's git clone and log
+        public string FromDate { get; set; } = null!;       // 20261027: ignore PRs merged before this date
+        public int? MaxHistory { get; set; } = null;        // 30, merge commits back to consider
+        public int? PollMinutes { get; set; } = null;       // 2
+        public int? JobTimeoutMinutes { get; set; } = null; // 120
 
+        [YamlIgnore] public DateTime From { get; private set; }                 // FromDate, parsed
         [YamlIgnore] public string RepoDir { get { return Path.Combine(LocalDir, "repo"); } }
         [YamlIgnore] public string StatusPage { get { return Path.Combine(SharedRoot, "status.html"); } }
-        [YamlIgnore] public string SourceFile { get; private set; } = "";     // the yaml file actually used
+        [YamlIgnore] public string SourceFile { get; private set; } = "";      // the yaml file actually used
 
         public static string DefaultFile
         {
@@ -61,7 +66,7 @@ namespace Jobs
         }
 
         /// <summary>Reads the yaml file. Keys are the property names above (same spelling and case);
-        /// a key not listed there is an error. Missing keys keep their defaults. %VARS% are expanded.</summary>
+        /// an unknown key, or a missing/empty one, is an error. %VARS% are expanded in the paths.</summary>
         public static JobSettings Load(string file)
         {
             if (!File.Exists(file)) throw new FileNotFoundException("Settings file not found: " + file);
@@ -71,7 +76,7 @@ namespace Jobs
             try
             {
                 using (var reader = new StreamReader(file, Encoding.UTF8))
-                    s = deserializer.Deserialize<JobSettings>(reader) ?? new JobSettings();   // empty file -> defaults
+                    s = deserializer.Deserialize<JobSettings>(reader) ?? new JobSettings();   // empty file -> all missing
             }
             catch (YamlDotNet.Core.YamlException e)
             {
@@ -80,10 +85,38 @@ namespace Jobs
             }
 
             s.SourceFile = file;
+            s.Validate();
             s.SharedRoot = Environment.ExpandEnvironmentVariables(s.SharedRoot);
             s.GekkosRoot = Environment.ExpandEnvironmentVariables(s.GekkosRoot);
             s.LocalDir = Environment.ExpandEnvironmentVariables(s.LocalDir);
             return s;
+        }
+
+        // All settings (all public properties without [YamlIgnore]) must be present and non-empty.
+        void Validate()
+        {
+            var missing = new List<string>();
+            foreach (PropertyInfo p in typeof(JobSettings).GetProperties(BindingFlags.Public | BindingFlags.Instance))
+            {
+                if (p.GetCustomAttribute<YamlIgnoreAttribute>() != null) continue;
+                object? v = p.GetValue(this);
+                if (v == null || (v is string str && string.IsNullOrWhiteSpace(str))) missing.Add(p.Name);
+            }
+            if (missing.Count > 0)
+                throw new Exception("These settings are missing or empty in " + SourceFile + ":\n\n  " +
+                                    string.Join("\n  ", missing) + "\n\nAll settings must be given.");
+
+            var problems = new List<string>();
+            DateTime from;
+            if (DateTime.TryParseExact(FromDate.Trim(), "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out from))
+                From = from;
+            else
+                problems.Add("FromDate must be a date written as yyyymmdd, e.g. 20261027 (got '" + FromDate + "')");
+            if (MaxHistory <= 0) problems.Add("MaxHistory must be at least 1");
+            if (PollMinutes <= 0) problems.Add("PollMinutes must be at least 1");
+            if (JobTimeoutMinutes <= 0) problems.Add("JobTimeoutMinutes must be at least 1");
+            if (problems.Count > 0)
+                throw new Exception("Problems in " + SourceFile + ":\n\n  " + string.Join("\n  ", problems));
         }
     }
 
@@ -160,6 +193,7 @@ namespace Jobs
         string CsvFile { get { return Path.Combine(s.SharedRoot, "jobs.csv"); } }
         string CssFile { get { return Path.Combine(s.SharedRoot, "status.css"); } }
         string LockFile { get { return Path.Combine(StateDir, "status.lock"); } }
+        string QueueFile { get { return Path.Combine(StateDir, "queue.txt"); } }
         string LogFile { get { return Path.Combine(s.LocalDir, "jobs.log"); } }
         string ClaimPath(string sha) { return Path.Combine(StateDir, sha + ".claim"); }
         string RecordPath(string sha) { return Path.Combine(StateDir, sha + ".job"); }
@@ -217,53 +251,85 @@ namespace Jobs
 
         // ---------------- finding and claiming work ----------------
 
-        class Commit { public string Sha = "", Subject = ""; public DateTime Time; public FileStream Claim = null!; }
+        class Commit
+        {
+            public string Sha = "", Subject = "";
+            public DateTime Time;
+            public FileStream? Claim;
+            public string Name { get { return Time.ToString("yyyyMMddHHmm") + "_" + Sha.Substring(0, 8); } }
+        }
 
+        // Finds all waiting commits (newest first), saves them as the queue shown on the status page,
+        // and claims the first one that no other jobber gets first.
         Commit? FindAndClaimNewestPending()
         {
             Git("fetch --quiet origin");
+            List<Commit> pending = FindPending();
+            SaveQueue(pending);
 
-            // One line per completed PR (merge commit) on staging, newest first.
-            string log = Git("log --first-parent --merges -n " + s.MaxHistory + " --format=%H%x09%ct%x09%s " + s.Branch);
+            foreach (Commit c in pending)
+            {
+                c.Claim = TryClaim(c.Sha);
+                if (c.Claim != null) return c;                     // otherwise someone was quicker
+            }
+            return null;
+        }
+
+        List<Commit> FindPending()
+        {
+            var pending = new List<Commit>();
+
+            // One line per completed PR (merge commit) on staging since FromDate, newest first.
+            // (The time is given explicitly: a bare date in --since means "that date at the current time of day".)
+            string since = s.From.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + " 00:00:00";
+            string log = Git("log --first-parent --merges -n " + s.MaxHistory + " --since=\"" + since + "\"" +
+                             " --format=%H%x09%ct%x09%s " + s.Branch);
 
             foreach (string raw in log.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries))
             {
                 string[] parts = raw.TrimEnd('\r').Split(new[] { '\t' }, 3);
-                string sha = parts[0];
-
-                if (File.Exists(SkipPath(sha))) continue;
-                if (File.Exists(ClaimPath(sha))) continue;               // another jobber is on it
-                if (File.Exists(RecordPath(sha)))
+                var c = new Commit
                 {
-                    JobInfo? r = ReadRecord(RecordPath(sha));
-                    if (r == null) continue;                              // being written right now
-                    if (r.Status != "running") continue;                  // done (ok or failed)
+                    Sha = parts[0],
+                    Time = DateTimeOffset.FromUnixTimeSeconds(long.Parse(parts[1])).LocalDateTime,
+                    Subject = parts.Length > 2 ? parts[2] : ""
+                };
+                if (c.Time < s.From) continue;                       // merged before FromDate: ignore
+
+                if (File.Exists(SkipPath(c.Sha))) continue;
+                if (File.Exists(ClaimPath(c.Sha))) continue;         // another jobber is on it
+                if (File.Exists(RecordPath(c.Sha)))
+                {
+                    JobInfo? r = ReadRecord(RecordPath(c.Sha));
+                    if (r == null) continue;                          // being written right now
+                    if (r.Status != "running") continue;              // done (ok or failed)
                     // "running" but nobody holds the claim: that jobber died, so the job is free again
                 }
 
                 // Files changed by this PR compared with staging before the merge.
                 // --no-renames: a renamed file shows as deleted + added, so both names are checked.
-                string changed = Git("diff --name-only --no-renames " + sha + "^1 " + sha);
+                string changed = Git("diff --name-only --no-renames " + c.Sha + "^1 " + c.Sha);
                 bool hasGcm = changed.Split('\n')
                     .Any(f => f.Trim().EndsWith(".gcm", StringComparison.OrdinalIgnoreCase));
                 if (!hasGcm)
                 {
-                    CreateEmptyFile(SkipPath(sha));
+                    CreateEmptyFile(SkipPath(c.Sha));
                     continue;
                 }
-
-                FileStream? claim = TryClaim(sha);
-                if (claim == null) continue;                              // someone was quicker
-
-                return new Commit
-                {
-                    Sha = sha,
-                    Time = DateTimeOffset.FromUnixTimeSeconds(long.Parse(parts[1])).LocalDateTime,
-                    Subject = parts.Length > 2 ? parts[2] : "",
-                    Claim = claim
-                };
+                pending.Add(c);
             }
-            return null;
+            return pending;
+        }
+
+        // state\queue.txt:  first line "checked;<time>;<jobber>", then "sha;name;pr" per waiting commit,
+        // in the order they will be run. Every jobber writes it on each check; the last one wins.
+        void SaveQueue(List<Commit> pending)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("checked;" + JobInfo.Fmt(DateTime.Now) + ";" + Me);
+            foreach (Commit c in pending)
+                sb.AppendLine(c.Sha + ";" + c.Name + ";" + c.Subject.Replace(';', ','));
+            WriteAtomic(QueueFile, sb.ToString(), Encoding.UTF8);
         }
 
         // The claim is a file created with CreateNew (atomic, also on network drives: only one jobber can
@@ -303,7 +369,7 @@ namespace Jobs
                 var job = new JobInfo
                 {
                     Sha = c.Sha,
-                    Name = c.Time.ToString("yyyyMMddHHmm") + "_" + c.Sha.Substring(0, 8),
+                    Name = c.Name,
                     Status = "running",
                     Subject = c.Subject,
                     Jobber = Me,
@@ -510,7 +576,7 @@ namespace Jobs
             }
         }
 
-        // Rebuilds jobs.csv and status.html from all state\*.job files, under the status lock.
+        // Rebuilds jobs.csv and status.html from all state\*.job files and state\queue.txt, under the status lock.
         void UpdateStatusFiles()
         {
             using (FileStream? lk = AcquireLock(LockFile, TimeSpan.FromSeconds(30)))
@@ -536,13 +602,45 @@ namespace Jobs
                 foreach (JobInfo r in list) csv.AppendLine(r.ToLine());
                 WriteAtomic(CsvFile, csv.ToString(), Encoding.UTF8);   // UTF-8 with BOM, so Excel shows æøå
 
-                WriteAtomic(s.StatusPage, BuildHtml(list), Encoding.UTF8);
+                // Queued = in the latest saved queue, and not started (no record, no claim) since then.
+                var started = new HashSet<string>(list.Select(r => r.Sha));
+                string queueChecked;
+                List<JobInfo> queued = ReadQueue(out queueChecked)
+                    .Where(q => !started.Contains(q.Sha) && !File.Exists(ClaimPath(q.Sha)))
+                    .ToList();
+
+                WriteAtomic(s.StatusPage, BuildHtml(list, queued, queueChecked), Encoding.UTF8);
             }
         }
 
-        static string BuildHtml(List<JobInfo> list)
+        // The saved queue as JobInfo rows with Status "queued" (empty if there is no queue file yet).
+        List<JobInfo> ReadQueue(out string checkedInfo)
+        {
+            checkedInfo = "";
+            var result = new List<JobInfo>();
+            string[] lines;
+            try { lines = File.ReadAllLines(QueueFile, Encoding.UTF8); }
+            catch (Exception) { return result; }   // not there yet, or being replaced right now
+
+            foreach (string line in lines)
+            {
+                string[] f = line.Split(';');
+                if (f[0] == "checked")
+                {
+                    if (f.Length >= 3) checkedInfo = f[1] + " by " + f[2];
+                    continue;
+                }
+                if (f.Length < 3) continue;
+                result.Add(new JobInfo { Sha = f[0], Name = f[1], Subject = f[2], Status = "queued" });
+            }
+            return result;
+        }
+
+        static string BuildHtml(List<JobInfo> list, List<JobInfo> queued, string queueChecked)
         {
             Func<string, string> h = x => WebUtility.HtmlEncode(x);
+            List<JobInfo> running = list.Where(r => r.Status == "running").ToList();
+
             var sb = new StringBuilder();
             sb.AppendLine("<!DOCTYPE html>");
             sb.AppendLine("<html><head><meta charset=\"utf-8\">");
@@ -552,18 +650,47 @@ namespace Jobs
             sb.AppendLine("</head><body>");
             sb.AppendLine("<h2>Gekko jobs on staging</h2>");
             sb.AppendLine("<p class=\"updated\">Updated " + JobInfo.Fmt(DateTime.Now) + "</p>");
+
+            // Summary
+            sb.AppendLine("<div class=\"summary\">");
+            sb.AppendLine("<p><span class=\"dot running\"></span> Running now: <b>" + running.Count + "</b>"
+                + (running.Count == 0 ? "" : " &mdash; " + string.Join(", ",
+                    running.Select(r => "<span class=\"name\">" + h(r.Name) + "</span> on " + h(r.Jobber)))) + "</p>");
+            sb.AppendLine("<p><span class=\"dot queued\"></span> Queued: <b>" + queued.Count + "</b>"
+                + (queueChecked == "" ? "" : " &mdash; queue checked " + h(queueChecked)) + "</p>");
+            sb.AppendLine("</div>");
+
             sb.AppendLine("<div id=\"table\"><table>");
             sb.AppendLine("<tr><th></th><th>Job</th><th>Status</th><th>Started</th><th>Minutes</th><th>PR</th><th>Gekko</th><th>Jobber</th><th>Details</th></tr>");
+
+            // Queued first, in reverse so that the next one to run is just above the running/finished rows.
+            for (int i = queued.Count - 1; i >= 0; i--)
+            {
+                JobInfo q = queued[i];
+                sb.AppendLine("<tr class=\"queued-row\">"
+                    + "<td><span class=\"dot queued\"></span></td>"
+                    + "<td class=\"name\">" + h(q.Name) + "</td>"
+                    + "<td>queued #" + (i + 1) + "</td>"
+                    + "<td></td><td></td>"
+                    + "<td>" + h(q.Subject) + "</td>"
+                    + "<td></td><td></td><td></td>"
+                    + "</tr>");
+            }
+
             foreach (JobInfo e in list)
             {
-                string minutes = e.Finished.HasValue
-                    ? (e.Finished.Value - e.Started).TotalMinutes.ToString("0.0", CultureInfo.InvariantCulture) : "";
+                // Running jobs get their start time in data-started; the script below counts up from it.
+                string minutesCell = e.Finished.HasValue
+                    ? "<td class=\"num\">" + (e.Finished.Value - e.Started).TotalMinutes.ToString("0.0", CultureInfo.InvariantCulture) + "</td>"
+                    : e.Status == "running"
+                        ? "<td class=\"num elapsed\" data-started=\"" + e.Started.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture) + "\"></td>"
+                        : "<td class=\"num\"></td>";
                 sb.AppendLine("<tr>"
                     + "<td><span class=\"dot " + h(e.Status) + "\"></span></td>"
                     + "<td class=\"name\">" + h(e.Name) + "</td>"
                     + "<td>" + h(e.Status) + "</td>"
                     + "<td>" + JobInfo.Fmt(e.Started) + "</td>"
-                    + "<td class=\"num\">" + minutes + "</td>"
+                    + minutesCell
                     + "<td>" + h(e.Subject) + "</td>"
                     + "<td class=\"name\">" + h(e.GekkoFolder) + "</td>"
                     + "<td>" + h(e.Jobber) + "</td>"
@@ -571,6 +698,17 @@ namespace Jobs
                     + "</tr>");
             }
             sb.AppendLine("</table></div>");
+
+            // Live minutes for running jobs (the page itself reloads every 30 s).
+            sb.AppendLine("<script>");
+            sb.AppendLine("function tick() {");
+            sb.AppendLine("  document.querySelectorAll('td.elapsed').forEach(function (td) {");
+            sb.AppendLine("    var min = (Date.now() - new Date(td.dataset.started).getTime()) / 60000;");
+            sb.AppendLine("    td.textContent = Math.max(0, min).toFixed(1);");
+            sb.AppendLine("  });");
+            sb.AppendLine("}");
+            sb.AppendLine("tick(); setInterval(tick, 5000);");
+            sb.AppendLine("</script>");
             sb.AppendLine("</body></html>");
             return sb.ToString();
         }
