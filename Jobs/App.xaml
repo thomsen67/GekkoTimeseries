@@ -1,0 +1,15 @@
+<Application x:Class="Jobs.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Jobs"
+             ShutdownMode="OnMainWindowClose"
+             Startup="App_OnStartup"
+             DispatcherUnhandledException="App_OnDispatcherUnhandledException">
+    <!-- No StartupUri: App_OnStartup reads the settings first and then opens MainWindow. -->
+    <Application.Resources>
+        <SolidColorBrush x:Key="OkBrush" Color="#2E9D4F"/>
+        <SolidColorBrush x:Key="FailedBrush" Color="#D23C3C"/>
+        <SolidColorBrush x:Key="RunningBrush" Color="#E6B800"/>
+        <SolidColorBrush x:Key="IdleBrush" Color="LightGray"/>
+    </Application.Resources>
+</Application>

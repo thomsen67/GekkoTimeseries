@@ -1,0 +1,13 @@
+body      { font-family: 'Segoe UI', Arial, sans-serif; margin: 24px; color: #222; }
+h2        { margin-bottom: 4px; }
+.updated  { color: #888; margin-top: 0; }
+table     { border-collapse: collapse; }
+th, td    { text-align: left; padding: 6px 12px; border-bottom: 1px solid #e3e3e3; }
+th        { font-weight: 600; color: #666; }
+td.name   { font-family: Consolas, monospace; }
+td.num    { text-align: right; }
+.dot      { display: inline-block; width: 14px; height: 14px; border-radius: 50%; vertical-align: middle; }
+.ok       { background: #2e9d4f; }
+.failed   { background: #d23c3c; }
+.running  { background: #e6b800; animation: pulse 1.2s infinite; }
+@keyframes pulse { 50% { opacity: .35; } }

@@ -205,7 +205,7 @@ namespace Gekko
                     //if (G.IsNumericalError(weights[i, j])) weights[i, j] = 1d;
                 }
             }
-            if (Math.Abs(toti - totj) > o.toleranceAbsolute) new Error("Rows sum to " + toti + ", whereas cols sum to " + totj + ". Tolerance " + o.toleranceAbsolute + " exceeded");
+            if (Math.Abs(toti - totj) > o.toleranceAbsolute) new Error("Row totals sum to " + toti + ", whereas column totals sum sum to " + totj + ", with abs difference " + Math.Abs(toti - totj) + ". Tolerance " + o.toleranceAbsolute + " exceeded, and the algorithm was not started due to non-meaningful input data (given the tolerance level).");
 
             int ONE = 1;
             int niPlusNj = ni + nj;

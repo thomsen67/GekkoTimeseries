@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net461</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <!-- .NET Framework defaults to C# 7.3; the '?' markers in the code need C# 8 -->
+    <LangVersion>8.0</LangVersion>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+  </PropertyGroup>
+
+  <!-- Part of .NET 7+, but must be referenced on .NET Framework (used for the zip snapshot) -->
+  <ItemGroup>
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="YamlDotNet" Version="13.0.0" />
+  </ItemGroup>
+
+  <!-- Copied next to Jobs.exe -->
+  <ItemGroup>    
+    <None Update="status.css" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>
