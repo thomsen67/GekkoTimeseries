@@ -166,8 +166,7 @@ namespace Jobs
 
     public sealed class Watcher
     {
-        public static readonly string Me =
-            Environment.MachineName + "/" + Environment.UserName + "/pid " + Process.GetCurrentProcess().Id;
+        public static readonly string Me = Environment.MachineName + "/" + Environment.UserName + "/pid " + Process.GetCurrentProcess().Id;
 
         readonly JobSettings s;
         readonly CancellationTokenSource cts = new CancellationTokenSource();
@@ -282,8 +281,7 @@ namespace Jobs
             // One line per completed PR (merge commit) on staging since FromDate, newest first.
             // (The time is given explicitly: a bare date in --since means "that date at the current time of day".)
             string since = s.From.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + " 00:00:00";
-            string log = Git("log --first-parent --merges -n " + s.MaxHistory + " --since=\"" + since + "\"" +
-                             " --format=%H%x09%ct%x09%s " + s.Branch);
+            string log = Git("log --first-parent --merges -n " + s.MaxHistory + " --since=\"" + since + "\"" + " --format=%H%x09%ct%x09%s " + s.Branch);
 
             foreach (string raw in log.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries))
             {
@@ -327,8 +325,7 @@ namespace Jobs
         {
             var sb = new StringBuilder();
             sb.AppendLine("checked;" + JobInfo.Fmt(DateTime.Now) + ";" + Me);
-            foreach (Commit c in pending)
-                sb.AppendLine(c.Sha + ";" + c.Name + ";" + c.Subject.Replace(';', ','));
+            foreach (Commit c in pending) sb.AppendLine(c.Sha + ";" + c.Name + ";" + c.Subject.Replace(';', ','));
             WriteAtomic(QueueFile, sb.ToString(), Encoding.UTF8);
         }
 
@@ -451,7 +448,8 @@ namespace Jobs
             // kills the whole tree. Only this run's processes are affected, never other jobbers' Gekkos.
             using (var job = new KillOnCloseJob())
             {
-                var psi = new ProcessStartInfo(exe, "\"" + folder + "\"")
+                string args = $"\"-folder:{folder}\" \"-noini\" \"-hide\" \"run 2_run_projekt_grunddata.gcm;\"";
+                var psi = new ProcessStartInfo(exe, args)
                 {
                     WorkingDirectory = folder,
                     UseShellExecute = false
