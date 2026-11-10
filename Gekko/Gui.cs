@@ -236,7 +236,7 @@ namespace Gekko
 
         static void CrashHandler(object sender, UnhandledExceptionEventArgs args)
         {
-
+            if (Globals.batchType == EBatchType.Hide) Environment.Exit(1); //So it counts as an error in the calling program
             if (!Globals.threadIsInProcessOfAborting)
             {
                 Exception e = (Exception)args.ExceptionObject;
@@ -320,6 +320,7 @@ namespace Gekko
             }
             catch (Exception e2)
             {
+                if (hideGui) Environment.Exit(1);
                 ShowStackTraceWindow(e2);
             }
         }

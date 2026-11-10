@@ -400,8 +400,14 @@ namespace Jobs
                     if (!File.Exists(exe)) throw new FileNotFoundException("Not found: " + exe);
 
                     int exitCode = RunGekko(exe, folder);
-                    job.Status = exitCode == 0 ? "ok" : "failed";
+
+                    // Failed if Gekko's exit code is not 0, or if its own output file reports an error.
+                    string? error = FirstGekkoError(folder);
+                    job.Status = exitCode == 0 && error == null ? "ok" : "failed";
                     job.Message = "exit code " + exitCode;
+                    if (error != null) job.Message += ": " + (error.Length > 300 ? error.Substring(0, 300) + "..." : error);
+                    else if (exitCode != 0 && !File.Exists(Path.Combine(folder, GekkoOutputFile)))
+                        job.Message += " (no " + GekkoOutputFile + ")";
                 }
                 catch (OperationCanceledException)
                 {
@@ -467,6 +473,30 @@ namespace Jobs
                     return p.ExitCode;
                 }
             }
+        }
+
+        // Gekko in -hide mode writes its output, including error messages, to this file in the job folder.
+        public const string GekkoOutputFile = "gekkooutput.txt"; //Set in Gekko
+        const string GekkoErrorMarker = "*** ERROR: "; //See Gekko's Globals.errorString = "*** ERROR: ";
+
+        // The first error line in gekkooutput.txt, or null if there is none (or no file).
+        static string? FirstGekkoError(string folder)
+        {
+            string path = Path.Combine(folder, GekkoOutputFile);
+            if (!File.Exists(path)) return null;
+            try
+            {
+                // FileShare.ReadWrite: works even if some process still has the file open
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (var reader = new StreamReader(fs))
+                {
+                    string? line;
+                    while ((line = reader.ReadLine()) != null)
+                        if (line.IndexOf(GekkoErrorMarker, StringComparison.OrdinalIgnoreCase) >= 0) return line.Trim();
+                }
+            }
+            catch (IOException) { }
+            return null;
         }
 
         // ---------------- git (local clone) ----------------
@@ -607,7 +637,7 @@ namespace Jobs
                     .Where(q => !started.Contains(q.Sha) && !File.Exists(ClaimPath(q.Sha)))
                     .ToList();
 
-                WriteAtomic(s.StatusPage, BuildHtml(list, queued, queueChecked), Encoding.UTF8);
+                WriteAtomic(s.StatusPage, BuildHtml(list, queued, queueChecked, s.SharedRoot), Encoding.UTF8);
             }
         }
 
@@ -634,7 +664,7 @@ namespace Jobs
             return result;
         }
 
-        static string BuildHtml(List<JobInfo> list, List<JobInfo> queued, string queueChecked)
+        static string BuildHtml(List<JobInfo> list, List<JobInfo> queued, string queueChecked, string sharedRoot)
         {
             Func<string, string> h = x => WebUtility.HtmlEncode(x);
             List<JobInfo> running = list.Where(r => r.Status == "running").ToList();
@@ -659,7 +689,7 @@ namespace Jobs
             sb.AppendLine("</div>");
 
             sb.AppendLine("<div id=\"table\"><table>");
-            sb.AppendLine("<tr><th></th><th>Job</th><th>Status</th><th>Started</th><th>Minutes</th><th>PR</th><th>Gekko</th><th>Jobber</th><th>Details</th></tr>");
+            sb.AppendLine("<tr><th></th><th>Job</th><th>Status</th><th>Started</th><th>Minutes</th><th>PR</th><th>Gekko</th><th>Jobber</th><th>Output</th><th>Details</th></tr>");
 
             // Queued first, in reverse so that the next one to run is just above the running/finished rows.
             for (int i = queued.Count - 1; i >= 0; i--)
@@ -671,7 +701,7 @@ namespace Jobs
                     + "<td>queued #" + (i + 1) + "</td>"
                     + "<td></td><td></td>"
                     + "<td>" + h(q.Subject) + "</td>"
-                    + "<td></td><td></td><td></td>"
+                    + "<td></td><td></td><td></td><td></td>"
                     + "</tr>");
             }
 
@@ -683,6 +713,10 @@ namespace Jobs
                     : e.Status == "running"
                         ? "<td class=\"num elapsed\" data-started=\"" + e.Started.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture) + "\"></td>"
                         : "<td class=\"num\"></td>";
+                // Link to the job's gekkooutput.txt (status.html sits in SharedRoot, next to the job folders).
+                string outputCell = File.Exists(Path.Combine(sharedRoot, e.Name, GekkoOutputFile))
+                    ? "<td><a href=\"" + h(e.Name) + "/" + GekkoOutputFile + "\">output</a></td>"
+                    : "<td></td>";
                 sb.AppendLine("<tr>"
                     + "<td><span class=\"dot " + h(e.Status) + "\"></span></td>"
                     + "<td class=\"name\">" + h(e.Name) + "</td>"
@@ -692,6 +726,7 @@ namespace Jobs
                     + "<td>" + h(e.Subject) + "</td>"
                     + "<td class=\"name\">" + h(e.GekkoFolder) + "</td>"
                     + "<td>" + h(e.Jobber) + "</td>"
+                    + outputCell
                     + "<td>" + h(e.Message) + "</td>"
                     + "</tr>");
             }
@@ -861,7 +896,9 @@ namespace Jobs
             handle = CreateJobObject(IntPtr.Zero, null);
             if (handle == IntPtr.Zero) throw new InvalidOperationException("CreateJobObject failed");
             var info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
-            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            // Kill the tree when the job is closed, and never show Windows' crash dialog for a process in
+            // the job (a crashing process just ends, instead of hanging the run until the timeout).
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
             if (!SetInformationJobObject(handle, JobObjectExtendedLimitInformation, ref info,
                     (uint)Marshal.SizeOf(typeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION))))
                 throw new InvalidOperationException("SetInformationJobObject failed");
@@ -880,6 +917,7 @@ namespace Jobs
 
         const int JobObjectExtendedLimitInformation = 9;
         const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000;
+        const uint JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION = 0x400;
 
         [StructLayout(LayoutKind.Sequential)]
         struct JOBOBJECT_BASIC_LIMIT_INFORMATION
