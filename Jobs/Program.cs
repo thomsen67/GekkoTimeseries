@@ -48,6 +48,8 @@ namespace Jobs
         public string SharedRoot { get; set; } = null!;     // \\server\share\Jobs, shared by all jobbers
         public string GekkosRoot { get; set; } = null!;     // \\server\share\Gekkos, contains [3.3.5-2026-10-26] etc.
         public string GekkoExeName { get; set; } = null!;   // Gekko.exe
+        public string GekkoOutputFile { get; set; } = null!;   // gekkooutput.txt, written by Gekko in -hide mode in the job folder
+        public string GekkoErrorMarker { get; set; } = null!;  // '*** ERROR: ', see Gekko's Globals.errorString
         public string ConfigFileName { get; set; } = null!; // config.gcm, in the root of the snapshot
         public string LocalDir { get; set; } = null!;       // %LOCALAPPDATA%\Jobs, this user's git clone and log
         public string FromDate { get; set; } = null!;       // 20261027: ignore PRs merged before this date
@@ -406,8 +408,8 @@ namespace Jobs
                     job.Status = exitCode == 0 && error == null ? "ok" : "failed";
                     job.Message = "exit code " + exitCode;
                     if (error != null) job.Message += ": " + (error.Length > 300 ? error.Substring(0, 300) + "..." : error);
-                    else if (exitCode != 0 && !File.Exists(Path.Combine(folder, GekkoOutputFile)))
-                        job.Message += " (no " + GekkoOutputFile + ")";
+                    else if (exitCode != 0 && !File.Exists(Path.Combine(folder, s.GekkoOutputFile)))
+                        job.Message += " (no " + s.GekkoOutputFile + ")";
                 }
                 catch (OperationCanceledException)
                 {
@@ -475,14 +477,11 @@ namespace Jobs
             }
         }
 
-        // Gekko in -hide mode writes its output, including error messages, to this file in the job folder.
-        public const string GekkoOutputFile = "gekkooutput.txt"; //Set in Gekko
-        const string GekkoErrorMarker = "*** ERROR: "; //See Gekko's Globals.errorString = "*** ERROR: ";
-
-        // The first error line in gekkooutput.txt, or null if there is none (or no file).
-        static string? FirstGekkoError(string folder)
+        // The first line in Gekko's output file (GekkoOutputFile, written by Gekko in -hide mode) that
+        // contains GekkoErrorMarker, or null if there is none (or no file).
+        string? FirstGekkoError(string folder)
         {
-            string path = Path.Combine(folder, GekkoOutputFile);
+            string path = Path.Combine(folder, s.GekkoOutputFile);
             if (!File.Exists(path)) return null;
             try
             {
@@ -492,7 +491,7 @@ namespace Jobs
                 {
                     string? line;
                     while ((line = reader.ReadLine()) != null)
-                        if (line.IndexOf(GekkoErrorMarker, StringComparison.OrdinalIgnoreCase) >= 0) return line.Trim();
+                        if (line.IndexOf(s.GekkoErrorMarker, StringComparison.OrdinalIgnoreCase) >= 0) return line.Trim();
                 }
             }
             catch (IOException) { }
@@ -637,7 +636,7 @@ namespace Jobs
                     .Where(q => !started.Contains(q.Sha) && !File.Exists(ClaimPath(q.Sha)))
                     .ToList();
 
-                WriteAtomic(s.StatusPage, BuildHtml(list, queued, queueChecked, s.SharedRoot), Encoding.UTF8);
+                WriteAtomic(s.StatusPage, BuildHtml(list, queued, queueChecked, s.SharedRoot, s.GekkoOutputFile), Encoding.UTF8);
             }
         }
 
@@ -664,7 +663,7 @@ namespace Jobs
             return result;
         }
 
-        static string BuildHtml(List<JobInfo> list, List<JobInfo> queued, string queueChecked, string sharedRoot)
+        static string BuildHtml(List<JobInfo> list, List<JobInfo> queued, string queueChecked, string sharedRoot, string outputFile)
         {
             Func<string, string> h = x => WebUtility.HtmlEncode(x);
             List<JobInfo> running = list.Where(r => r.Status == "running").ToList();
@@ -713,9 +712,9 @@ namespace Jobs
                     : e.Status == "running"
                         ? "<td class=\"num elapsed\" data-started=\"" + e.Started.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture) + "\"></td>"
                         : "<td class=\"num\"></td>";
-                // Link to the job's gekkooutput.txt (status.html sits in SharedRoot, next to the job folders).
-                string outputCell = File.Exists(Path.Combine(sharedRoot, e.Name, GekkoOutputFile))
-                    ? "<td><a href=\"" + h(e.Name) + "/" + GekkoOutputFile + "\">output</a></td>"
+                // Link to the job's Gekko output file (status.html sits in SharedRoot, next to the job folders).
+                string outputCell = File.Exists(Path.Combine(sharedRoot, e.Name, outputFile))
+                    ? "<td><a href=\"" + h(e.Name) + "/" + h(outputFile) + "\">output</a></td>"
                     : "<td></td>";
                 sb.AppendLine("<tr>"
                     + "<td><span class=\"dot " + h(e.Status) + "\"></span></td>"
