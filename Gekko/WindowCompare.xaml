@@ -707,7 +707,7 @@
 
                     <!-- Per period, the number of series found by the current check (Datafiles) -->
                     <TabItem Header="Histogram" Name="HistogramTab"
-                             ToolTip="Per period, for the selected area: the series found by the check. Click a bar to filter on that period; double-click to list the names.">
+                             ToolTip="Per period, for the selected area: red bars after a red number, the series found by the check; dark blue bars otherwise (e.g. after a black number), the series with data. Click a bar to filter on that period; double-click to list the names.">
                         <local:HistogramView x:Name="Histogram" Margin="4"/>
                     </TabItem>
                 </TabControl>

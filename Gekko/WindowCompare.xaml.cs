@@ -283,7 +283,7 @@ namespace Gekko
         readonly ConcurrentDictionary<string, object> folderCache = new ConcurrentDictionary<string, object>();
         FileComparison openedFrom;   // the folder file the datafiles were opened from, if any
 
-        // ---- Scope: which banks/folders are shown (hide/show links) and the focus (focus/unfocus links, Alt+1/2/3).
+        // ---- Scope: which banks/folders are shown (hide/show links) and the focus (Alt+1/2/3).
         // focusSlot is the only one shown, or -1. activeBeforeFocus is the hide/show state to return to.
         int focusSlot = -1;
         bool[] activeBeforeFocus;
@@ -366,7 +366,6 @@ namespace Gekko
             Venn.AreaClicked += Venn_AreaClicked;
             Venn.BankSelected += Venn_BankSelected;
             Venn.HideClicked += ToggleHidden;
-            Venn.FocusClicked += ToggleFocus;
             Histogram.BarClicked += Bar_Clicked;
             Histogram.BarDoubleClicked += period => Tabs.SelectedItem = NamesTab;
             BuildNamesContextMenu();
@@ -2037,8 +2036,8 @@ namespace Gekko
         }
 
         /// <summary>
-        /// A histogram bar: sets the period (Shift: from the first clicked bar to this one) and shows only what the
-        /// check finds. Keeps the area.
+        /// A histogram bar: sets the period (Shift: from the first clicked bar to this one). Keeps the area and the found
+        /// filter: a red bar keeps showing only what the check finds, a blue bar (series with data) all series.
         /// </summary>
         void Bar_Clicked(int k, ModifierKeys keys)
         {
@@ -2059,7 +2058,6 @@ namespace Gekko
             // have no calendar, so for undated series a bar only filters on what the check finds.
             if (PeriodConvert.IsDated(current.Freq))
                 SetPeriodTexts(from.ToString(), to.ToString());
-            foundFilter = FlagFilter.Yes;
             committingPeriod = true;  // also replace text typed (and not committed) in a period box
             try
             {
@@ -2069,8 +2067,8 @@ namespace Gekko
             {
                 committingPeriod = false;
             }
-            SetStatus(shown.Count + " series " + CheckText.Phrase(check) + current.CountPeriodText
-                      + ". Double-click a bar (or see the Names tab) to list them.");
+            SetStatus(shown.Count + " series" + (foundFilter == FlagFilter.Yes ? " " + CheckText.Phrase(check) : "")
+                      + current.CountPeriodText + ". Double-click a bar (or see the Names tab) to list them.");
         }
 
         // ---------------------------------------------------------------- hide and focus (scope)
@@ -2119,7 +2117,7 @@ namespace Gekko
             {
                 if (slot == focusSlot)
                 {
-                    SetStatus(label + " is in focus and cannot be hidden. Click its unfocus link to show the others again.");
+                    SetStatus(label + " is in focus and cannot be hidden. Press Alt+" + (slot + 1) + " to show the others again.");
                     return;
                 }
                 focusSlot = -1;
@@ -2153,7 +2151,7 @@ namespace Gekko
         }
 
         /// <summary>
-        /// The focus/unfocus link or Alt+1/2/3. Focus: only this bank/folder is shown, and all of it becomes the area filter.
+        /// Alt+1/2/3. Focus: only this bank/folder is shown, and all of it becomes the area filter.
         /// Again on the focused one: the ones shown before the focus come back, it stays selected.
         /// The check and the found and period filters are kept.
         /// </summary>
@@ -2185,8 +2183,7 @@ namespace Gekko
             selectedMask = 0;
             selectedBank = slot;
             Recompute();
-            SetStatus("Focus on " + label + ": the others are greyed out. Click unfocus (or Alt+"
-                      + (slot + 1) + ") to show them.");
+            SetStatus("Focus on " + label + ": the others are greyed out. Press Alt+" + (slot + 1) + " again to show them.");
         }
 
         // ---------------------------------------------------------------- details: names/files, histogram, values/details
@@ -2228,9 +2225,12 @@ namespace Gekko
         }
 
         /// <summary>
-        /// The histogram: per period, the number of series in the area (or whole bank) found by the current check.
-        /// It counts all series of the area (not the found filter). With a period filter only its periods are shown,
-        /// else the whole universal period.
+        /// The histogram, per period, of the area (or whole bank):
+        ///   red number in force (found filter Yes): red bars, the number of series found by the current check;
+        ///   otherwise (a black number, or a click in an area or a box): dark blue bars, the number of series with
+        ///   data (not M) in at least one of the area's banks. No comparison, so this works for one-bank areas too.
+        /// It counts all series of the area. With a period filter only its periods are shown, else the whole
+        /// universal period.
         /// </summary>
         void ShowHistogram()
         {
@@ -2244,7 +2244,8 @@ namespace Gekko
                 Histogram.ShowMessage(NoSelectionMessage);
                 return;
             }
-            if (check == CheckKind.Differences && !selection.IsComparison)
+            bool dataCounts = foundFilter != FlagFilter.Yes;
+            if (!dataCounts && check == CheckKind.Differences && !selection.IsComparison)
             {
                 Histogram.ShowMessage(current.SlotCount == 1
                     ? "With one databank there is nothing to compare. Choose the Missings or Zeroes check."
@@ -2263,6 +2264,13 @@ namespace Gekko
             {
                 Histogram.ShowMessage("There are no " + PeriodConvert.FrequencyName(current.Freq).ToLowerInvariant()
                                       + " periods in the chosen period.");
+                return;
+            }
+            if (dataCounts)
+            {
+                Histogram.SetData(selection.Description + ": number of series with data, per period",
+                                  current.Axis, CompareEngine.DataCounts(selection.Series, selection.SlotMask, current.Axis.Length),
+                                  "series with data", null, showFrom, showTo, true);
                 return;
             }
             string phrase = "series " + CheckText.Phrase(check);
@@ -3035,7 +3043,7 @@ namespace Gekko
             }));
         }
 
-        // ---- Hovering a name: underlined like a link (the hide/focus links in the diagram), with a hand cursor.
+        // ---- Hovering a name: underlined like a link (the hide/show links in the diagram), with a hand cursor.
         // Only while nothing is selected, since a click then only removes the selection.
 
         void NamesText_PreviewMouseMove(object sender, MouseEventArgs e)
@@ -4360,7 +4368,7 @@ namespace Gekko
     ///   black / red number                 -> AreaClicked(mask, Total / Deviating, ctrl)
     ///   a box (bank or folder)             -> BankSelected(slot): the whole bank/folder
     ///   the hide/show link in a box        -> HideClicked(slot)
-    ///   the focus/unfocus link in a box    -> FocusClicked(slot)
+    /// (A focus on one bank/folder is set with Alt+1/2/3 in the window; the diagram only shows it.)
     ///
     /// The boxes are measured first, and the circles leave just enough room for the widest one at the sides.
     /// </summary>
@@ -4369,7 +4377,6 @@ namespace Gekko
         public event Action<int, AreaClickKind, bool> AreaClicked;
         public event Action<int> BankSelected;
         public event Action<int> HideClicked;
-        public event Action<int> FocusClicked;
 
         // Circle geometry in units of the radius, centered on the centroid of the circle centers.
         const double H3 = 0.288675;  // 1 / (2 * sqrt 3)
@@ -4566,13 +4573,13 @@ namespace Gekko
                 Add(label, p.X - label.DesiredSize.Width / 2, p.Y - label.DesiredSize.Height / 2);
             }
 
-            // Boxes (banks or folders) with the hide/show and focus/unfocus links
+            // Boxes (banks or folders) with the hide/show link
             double topRightBottom = double.NegativeInfinity;
             for (int s = 0; s < model.SlotCount; s++) PlaceBankTag(tags[s], s, centers[s], r, width, height, ref topRightBottom);
 
             string word = model.SlotWord;
             idleCaption = focusSlot >= 0 && focusSlot < model.SlotCount
-                ? "Focus on " + word + " " + (focusSlot + 1) + ": the other " + word + "s are greyed out. Click unfocus (or Alt+" + (focusSlot + 1) + ") to show them again."
+                ? "Focus on " + word + " " + (focusSlot + 1) + ": the other " + word + "s are greyed out. Press Alt+" + (focusSlot + 1) + " again to show them."
                 : "Black: all " + model.ItemWord + ". Red: " + model.FoundPhrase + ". Click a number or an area. Click a " + word + "'s box for the whole " + word + ".";
             caption = new TextBlock { FontSize = 12, Foreground = TextBrush, TextTrimming = TextTrimming.CharacterEllipsis, Width = width - 4 };
             caption.Text = SelectionCaption() ?? idleCaption;
@@ -4691,9 +4698,9 @@ namespace Gekko
         // ---------------------------------------------------------------- bank labels
 
         /// <summary>
-        /// A box: the number badge, then, one under the other, the name (at most MaxNameLength characters), the
-        /// model's info lines (e.g. "1990–2025" and "260 series", or "812 data files") and the hide/show and
-        /// focus/unfocus links.
+        /// A box: on the left the number badge with the hide/show link under it; to the right, one under the other,
+        /// the name (at most MaxNameLength characters) and the model's info lines (e.g. "1990–2025" and
+        /// "260 series", or "812 data files").
         /// </summary>
         Border BuildBankTag(int s)
         {
@@ -4709,8 +4716,8 @@ namespace Gekko
                 Height = 20,
                 CornerRadius = new CornerRadius(10),
                 Background = on ? BankColors.Solid(s) : HiddenStroke,
-                VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, 1, 7, 0),
+                HorizontalAlignment = HorizontalAlignment.Center,  // centered over the hide/show link
+                Margin = new Thickness(0, 1, 0, 0),
                 Child = new TextBlock
                 {
                     Text = (s + 1).ToString(CultureInfo.InvariantCulture),
@@ -4746,7 +4753,7 @@ namespace Gekko
             //    });
             //}
 
-            // hide/show this bank; focus on it (grey out the others) or end the focus.
+            // hide/show this bank (a focus is set and ended with Alt+1/2/3)
             string hideTip;
             bool hideWorks;
             if (!on)
@@ -4756,7 +4763,7 @@ namespace Gekko
             }
             else if (focused)
             {
-                hideTip = "This " + word + " is in focus. Click unfocus to show the other " + word + "s again.";
+                hideTip = "This " + word + " is in focus. Press Alt+" + (s + 1) + " to show the other " + word + "s again.";
                 hideWorks = false;
             }
             else if (model.ActiveCount > 1)
@@ -4769,21 +4776,17 @@ namespace Gekko
                 hideTip = "This is the only " + word + " shown, so it cannot be hidden";
                 hideWorks = false;
             }
-            string key = " (Alt+" + (s + 1) + ")";
-            string focusTip = focused
-                ? "End the focus: show the other " + word + "s again" + key
-                : "Focus on this " + word + ": grey out the others" + key;
-
-            var links = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 0) };
-            links.Children.Add(Link(on ? "hide" : "show", hideTip, hideWorks ? LinkBrush : MutedBrush,
-                                    () => HideClicked?.Invoke(slot)));
-            TextBlock focusLink = Link(focused ? "unfocus" : "focus", focusTip, LinkBrush, () => FocusClicked?.Invoke(slot));
-            focusLink.Margin = new Thickness(12, 0, 0, 0);
-            links.Children.Add(focusLink);
-            lines.Children.Add(links);
+            // Left column: the badge with the hide/show link centered under it, a little apart.
+            TextBlock hideLink = Link(on ? "hide" : "show", hideTip, hideWorks ? LinkBrush : MutedBrush,
+                                      () => HideClicked?.Invoke(slot));
+            hideLink.HorizontalAlignment = HorizontalAlignment.Center;
+            hideLink.Margin = new Thickness(0, 5, 0, 0);
+            var left = new StackPanel { Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Top };
+            left.Children.Add(badge);
+            left.Children.Add(hideLink);
 
             var row = new StackPanel { Orientation = Orientation.Horizontal };
-            row.Children.Add(badge);
+            row.Children.Add(left);
             row.Children.Add(lines);
 
             var tag = new Border
@@ -4924,7 +4927,7 @@ namespace Gekko
 
     /// <summary>
     /// Bar chart per period: the number of series found by the current check (series that differ, with missing
-    /// values, or with zeroes). Only the periods first..last of the axis are shown (the period filter; the whole
+    /// values, or with zeroes), in red; or (dataBars) the number of series with data, in dark blue. Only the periods first..last of the axis are shown (the period filter; the whole
     /// universal period when there is none). Bar k is the period axis.At(k).
     /// Click a bar: BarClicked(k, modifiers). Double-click: BarDoubleClicked(k). k is the offset on the whole axis.
     /// </summary>
@@ -4935,6 +4938,8 @@ namespace Gekko
 
         static readonly Brush DevBrush = BankColors.FromRgb(0xB8, 0x45, 0x3C);
         static readonly Brush DevHoverBrush = BankColors.FromRgb(0x7A, 0x22, 0x1C);
+        static readonly Brush DataBrush = BankColors.FromRgb(0x1F, 0x4E, 0x79);
+        static readonly Brush DataHoverBrush = BankColors.FromRgb(0x10, 0x2C, 0x48);
         static readonly Brush AxisBrush = BankColors.FromRgb(0x88, 0x88, 0x88);
         static readonly Brush GridBrush = BankColors.FromRgb(0xE6, 0xE6, 0xE6);
         static readonly Brush TextBrush = BankColors.FromRgb(0x44, 0x44, 0x44);
@@ -4947,6 +4952,7 @@ namespace Gekko
         PeriodAxis axis;
         int[] counts;
         string itemPhrase = "series";
+        bool dataBars;  // dark blue bars: series with data (no comparison)
         Func<int, string> extraTip;
         int first;   // the first and last offset on the axis that are shown
         int last;
@@ -4962,12 +4968,14 @@ namespace Gekko
         /// <summary>
         /// counts[k] belongs to the period periods.At(k). phrase: what a bar counts, e.g. "series with missing values"
         /// (for tooltips). tip (may be null) adds a line to a bar's tooltip, given k. from/to: the periods to show,
-        /// as offsets on the axis (the period filter), or null for all of them.
+        /// as offsets on the axis (the period filter), or null for all of them. data: dark blue bars (series with
+        /// data, no comparison) instead of red ones (what the check finds).
         /// </summary>
         public void SetData(string newTitle, PeriodAxis periods, int[] newCounts, string phrase,
-                            Func<int, string> tip, int? from, int? to)
+                            Func<int, string> tip, int? from, int? to, bool data = false)
         {
             itemPhrase = phrase ?? "series";
+            dataBars = data;
             title = newTitle ?? "";
             axis = periods;
             counts = newCounts;
@@ -5047,11 +5055,11 @@ namespace Gekko
 
             // Bars. A transparent full-height column per period makes thin (monthly) bars easy to hit.
             double barWidth = slot >= 4 ? slot * 0.75 : Math.Max(1, slot);
-            Brush hover = DevHoverBrush;
+            Brush hover = dataBars ? DataHoverBrush : DevHoverBrush;
+            Brush normal = dataBars ? DataBrush : DevBrush;
             for (int i = 0; i < n; i++)
             {
                 int k = first + i;   // the offset on the whole axis
-                Brush normal = DevBrush;
                 Rectangle bar = null;
                 if (counts[k] > 0)
                 {

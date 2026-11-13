@@ -410,6 +410,18 @@ namespace Gekko
             return false;
         }
 
+        /// <summary>
+        /// Has a value (not M) at offset k in at least one of the banks in slotMask (bit s = slot s): the area's
+        /// banks, or one bank for "All of bank x". For the blue histogram (a black number: no comparison).
+        /// </summary>
+        public bool HasDataAt(int k, int slotMask)
+        {
+            if (k < 0 || k >= Deviates.Length) return false;
+            for (int s = 0; s < Slots.Length; s++)
+                if ((slotMask & (1 << Slots[s])) != 0 && !Missing[s][k]) return true;
+            return false;
+        }
+
         /// <summary>Number of periods in the offsets lo..hi where the check finds something.</summary>
         public int FoundPeriods(CheckKind kind, int lo, int hi, int slotMask)
         {
@@ -851,6 +863,16 @@ namespace Gekko
             foreach (SeriesComparison c in series)
                 for (int k = 0; k < counts.Length; k++)
                     if (c.FoundAt(check, k, slotMask)) counts[k]++;
+            return counts;
+        }
+
+        /// <summary>Per offset on the axis: the number of series with data (not M) in at least one bank of slotMask.</summary>
+        public static int[] DataCounts(IEnumerable<SeriesComparison> series, int slotMask, int length)
+        {
+            var counts = new int[Math.Max(0, length)];
+            foreach (SeriesComparison c in series)
+                for (int k = 0; k < counts.Length; k++)
+                    if (c.HasDataAt(k, slotMask)) counts[k]++;
             return counts;
         }
 
