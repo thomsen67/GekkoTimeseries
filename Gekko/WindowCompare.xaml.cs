@@ -1319,13 +1319,11 @@ namespace Gekko
         /// <summary>The file list row: Datafiles only; the box can only be ticked while a list is loaded.</summary>
         void UpdateFileListControls()
         {
-            Visibility v = state == CompareState.Datafiles ? Visibility.Visible : Visibility.Collapsed;
-            FileListPanel.Visibility = v;
-            FileListText.Visibility = v;
+            FileListDrop.Visibility = state == CompareState.Datafiles ? Visibility.Visible : Visibility.Collapsed;
             FileListCheck.IsEnabled = fileListNames != null;
             if (fileListNames == null)
             {
-                FileListText.Text = "No list loaded";
+                FileListText.Text = "No list loaded: open one, or drop a list file here";
                 FileListText.ToolTip = null;
             }
             else
@@ -1334,6 +1332,49 @@ namespace Gekko
                                     + (fileListNames.Count == 1 ? " name)" : " names)");
                 FileListText.ToolTip = fileListPath;
             }
+        }
+
+        // ---- dropping a list file on the File list rows (the same as [Open])
+
+        static readonly Brush FileListDropBack = BankColors.FromRgb(0xEA, 0xF1, 0xFA);
+
+        /// <summary>The one file being dragged over the File list rows, or null if it cannot be dropped there.</summary>
+        static string DroppableListFile(DragEventArgs e)
+        {
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return null;
+            var paths = e.Data.GetData(DataFormats.FileDrop) as string[];
+            if (paths == null || paths.Length != 1) return null;
+            return File.Exists(paths[0]) ? paths[0] : null;  // a file, not a folder
+        }
+
+        void FileListDrop_DragEnter(object sender, DragEventArgs e)
+        {
+            bool ok = DroppableListFile(e) != null;
+            FileListDrop.BorderBrush = ok ? DropHighlight : Brushes.Transparent;
+            FileListDrop.Background = ok ? FileListDropBack : Brushes.Transparent;
+            if (!ok && e.Data.GetDataPresent(DataFormats.FileDrop)) SetStatus("Drop one list file here (a text file with one series name per line).");
+        }
+
+        void FileListDrop_DragOver(object sender, DragEventArgs e)
+        {
+            e.Effects = DroppableListFile(e) != null ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        void FileListDrop_DragLeave(object sender, DragEventArgs e)
+        {
+            FileListDrop.BorderBrush = Brushes.Transparent;
+            FileListDrop.Background = Brushes.Transparent;
+        }
+
+        void FileListDrop_Drop(object sender, DragEventArgs e)
+        {
+            FileListDrop_DragLeave(sender, e);
+            string path = DroppableListFile(e);
+            e.Handled = true;
+            if (path == null || busy) return;
+            LoadFileList(path);
+            Activate();  // the drag came from Explorer: bring the window to the front
         }
 
         void FileListCheck_Changed(object sender, RoutedEventArgs e)

@@ -508,18 +508,30 @@
                         <!-- Datafiles only: a list of series names from a text file (one per line). While it is loaded and
                              ticked, only the series in it are compared (the filter box applies on top). A loaded list starts
                              ticked; the box can only be ticked while a list is loaded. -->
-                        <StackPanel Grid.Row="5" Grid.Column="1" Name="FileListPanel" Orientation="Horizontal" Margin="0,6,0,0">
-                            <CheckBox Name="FileListCheck" Content="File list" VerticalAlignment="Center" IsEnabled="False"
-                                      Checked="FileListCheck_Changed" Unchecked="FileListCheck_Changed"
-                                      ToolTipService.ShowOnDisabled="True"
-                                      ToolTip="Only compare the series named in the list file (one name per line). Untick to compare all series again; the list stays loaded."/>
-                            <Button Content="Open" Style="{StaticResource RoundedSmallButtonStyle}" Padding="8,0" Margin="10,0,0,0"
-                                    Click="FileListOpen_Click" ToolTip="Choose a text file with series names, one per line"/>
-                            <Button Content="Recent" Style="{StaticResource RoundedSmallButtonStyle}" Padding="8,0" Margin="6,0,0,0"
-                                    Click="FileListRecent_Click" ToolTip="Load one of the most recently used list files"/>
-                        </StackPanel>
-                        <TextBlock Grid.Row="6" Grid.Column="1" Name="FileListText" Style="{StaticResource HintStyle}"
-                                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,4,0,0" Text="No list loaded"/>
+                        <!-- Drop target for one list file (DragEnter/DragOver/DragLeave/Drop in code): the same as [Open].
+                             The border is invisible until a file is dragged over it; the negative margin keeps the
+                             contents aligned with the controls above. Hidden in the Folders state (UpdateFileListControls). -->
+                        <Border Grid.Row="5" Grid.RowSpan="2" Grid.Column="1" Name="FileListDrop" AllowDrop="True"
+                                Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="3"
+                                Margin="-4,2,-4,-3" Padding="3,3,3,2"
+                                DragEnter="FileListDrop_DragEnter" DragOver="FileListDrop_DragOver"
+                                DragLeave="FileListDrop_DragLeave" Drop="FileListDrop_Drop">
+                            <StackPanel>
+                                <StackPanel Name="FileListPanel" Orientation="Horizontal">
+                                    <CheckBox Name="FileListCheck" Content="File list" VerticalAlignment="Center" IsEnabled="False"
+                                              Checked="FileListCheck_Changed" Unchecked="FileListCheck_Changed"
+                                              ToolTipService.ShowOnDisabled="True"
+                                              ToolTip="Only compare the series named in the list file (one name per line). Untick to compare all series again; the list stays loaded."/>
+                                    <Button Content="Open" Style="{StaticResource RoundedSmallButtonStyle}" Padding="8,0" Margin="10,0,0,0"
+                                            Click="FileListOpen_Click" ToolTip="Choose a text file with series names, one per line"/>
+                                    <Button Content="Recent" Style="{StaticResource RoundedSmallButtonStyle}" Padding="8,0" Margin="6,0,0,0"
+                                            Click="FileListRecent_Click" ToolTip="Load one of the most recently used list files"/>
+                                </StackPanel>
+                                <TextBlock Name="FileListText" Style="{StaticResource HintStyle}"
+                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,4,0,0"
+                                           Text="No list loaded: open one, or drop a list file here"/>
+                            </StackPanel>
+                        </Border>
 
                     </Grid>
 
