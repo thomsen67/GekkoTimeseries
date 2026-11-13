@@ -613,6 +613,22 @@ namespace Gekko
             get { return ((string)this["CompareRecentFolders"]); }
             set { this["CompareRecentFolders"] = (string)value; }
         }
+        
+        [DefaultSettingValue("")]
+        [UserScopedSetting()]
+        public string CompareRecentFileLists
+        {
+            get { return ((string)this["CompareRecentFileLists"]); }
+            set { this["CompareRecentFileLists"] = (string)value; }
+        }
+                
+        [DefaultSettingValue("")]
+        [UserScopedSetting()]
+        public string CompareResume
+        {
+            get { return ((string)this["CompareResume"]); }
+            set { this["CompareResume"] = (string)value; }
+        }
 
         [DefaultSettingValue("0")]
         [UserScopedSetting()]

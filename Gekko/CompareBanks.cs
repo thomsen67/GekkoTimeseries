@@ -882,7 +882,8 @@ namespace Gekko
         }
 
         /// <summary>
-        /// Turns "x!q" or "x!q[a,b]" into "x" and "x[a,b]", because freqs are selected anyway.
+        /// Turns "x!q" or "x!q[a,b]" into "x" and "x[a,b]", because freqs are selected anyway. The names inside
+        /// CompareBank does not carry frequency
         /// </summary>
         public static string Freqpretty(string name)
         {
@@ -1095,7 +1096,8 @@ namespace Gekko
                 {
                     Series ts = iv as Series;
                     if (ts == null) continue;
-                    dict[ts.GetName()] = ts;
+                    // Stored without the frequency ("x!q" as "x"): each frequency has its own dictionary anyway.
+                    dict[G.Chop_RemoveFreq(ts.GetName())] = ts;
                     ComparePeriods.Widen(ref first, ref last, ts.GetRealDataPeriodFirst(), ts.GetRealDataPeriodLast());
                 }
                 if (dict.Count == 0) continue;

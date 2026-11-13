@@ -231,6 +231,7 @@
                 <ColumnDefinition Width="220"/>
                 <ColumnDefinition Width="10"/>
                 <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <!-- Compare folders (data files inside) or databanks (series inside). Each keeps its own list.
                  Folders is on the left, but the window starts in the Datafiles state. -->
@@ -252,6 +253,15 @@
                 <TextBlock Name="StateInfoText" Visibility="Collapsed" VerticalAlignment="Center"
                            Foreground="#FF1F4E79" TextTrimming="CharacterEllipsis"/>
             </DockPanel>
+            <!-- [Resume]: the databanks or folders (for the state shown) from when the window was last closed; enabled
+                 while the list is empty (tooltip set in code, UpdateResumeButton). [Reset]: the window as if just opened. -->
+            <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                <Button Name="ResumeButton" Content="Resume" Style="{StaticResource RoundedSmallButtonStyle}"
+                        Height="20" Click="ResumeButton_Click" IsEnabled="False"/>
+                <Button Name="ResetButton" Content="Reset" Style="{StaticResource RoundedSmallButtonStyle}"
+                        Height="20" Margin="6,0,0,0" Click="ResetButton_Click"
+                        ToolTip="Reset the window as if it had just been opened (the lists can be brought back with Resume)"/>
+            </StackPanel>
         </Grid>
 
         <!-- The drop zone and the numbered, reorderable list -->
@@ -399,6 +409,8 @@
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="8"/>
                         </Grid.RowDefinitions>
 
                         <!-- Bottom margin as the radio buttons' row, so the label lines up with them -->
@@ -486,14 +498,28 @@
                                   ToolTip="Two banks: list the series in the Names and Values tabs by their largest deviation in the period, largest first: in % when 'Relative (%)' is ticked in Differences, else absolute; only differences that count by the thresholds. Unticked: by name."/>
 
                         <TextBlock Grid.Row="3" Text="Filter" Style="{StaticResource PanelLabelStyle}"/>
+                        <!-- The filter box and the Regex box share the same tooltip (set in code, UpdateFilterHint) -->
                         <TextBox Grid.Row="3" Grid.Column="1" Name="FilterBox" Height="22" VerticalContentAlignment="Center"
                                  TextChanged="EditBox_TextChanged" PreviewKeyDown="EditBox_PreviewKeyDown"
-                                 LostKeyboardFocus="EditBox_LostKeyboardFocus"
-                                 ToolTip="Datafiles: only these series are compared. Folders: only these data files are compared."/>
+                                 LostKeyboardFocus="EditBox_LostKeyboardFocus"/>
                         <CheckBox Grid.Row="4" Grid.Column="1" Name="RegexCheck" Content="Regex" Margin="0,5,0,0"
+                                  HorizontalAlignment="Left"
                                   Checked="RegexCheck_Changed" Unchecked="RegexCheck_Changed"/>
-                        <TextBlock Grid.Row="5" Grid.Column="1" Name="FilterHint" Style="{StaticResource HintStyle}"
-                                   Text="Wildcards * and ?, patterns separated by spaces, - excludes" Margin="0,4,0,8"/>
+                        <!-- Datafiles only: a list of series names from a text file (one per line). While it is loaded and
+                             ticked, only the series in it are compared (the filter box applies on top). A loaded list starts
+                             ticked; the box can only be ticked while a list is loaded. -->
+                        <StackPanel Grid.Row="5" Grid.Column="1" Name="FileListPanel" Orientation="Horizontal" Margin="0,6,0,0">
+                            <CheckBox Name="FileListCheck" Content="File list" VerticalAlignment="Center" IsEnabled="False"
+                                      Checked="FileListCheck_Changed" Unchecked="FileListCheck_Changed"
+                                      ToolTipService.ShowOnDisabled="True"
+                                      ToolTip="Only compare the series named in the list file (one name per line). Untick to compare all series again; the list stays loaded."/>
+                            <Button Content="Open" Style="{StaticResource RoundedSmallButtonStyle}" Padding="8,0" Margin="10,0,0,0"
+                                    Click="FileListOpen_Click" ToolTip="Choose a text file with series names, one per line"/>
+                            <Button Content="Recent" Style="{StaticResource RoundedSmallButtonStyle}" Padding="8,0" Margin="6,0,0,0"
+                                    Click="FileListRecent_Click" ToolTip="Load one of the most recently used list files"/>
+                        </StackPanel>
+                        <TextBlock Grid.Row="6" Grid.Column="1" Name="FileListText" Style="{StaticResource HintStyle}"
+                                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,4,0,0" Text="No list loaded"/>
 
                     </Grid>
 

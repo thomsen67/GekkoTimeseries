@@ -4561,7 +4561,7 @@ namespace Gekko
         /// </summary>
         /// <param name="fileName"></param>
         /// <returns></returns>
-        private static List GetRawListElements(string fileName)
+        public static List GetRawListElements(string fileName)
         {
             //see also #98037532985
 

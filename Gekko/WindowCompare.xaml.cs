@@ -18,6 +18,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using System.Windows.Shapes;
+using System.Windows.Interop;
 
 namespace Gekko
 {
@@ -344,7 +345,7 @@ namespace Gekko
 
             // Create the busy circle as soon as the window has been drawn, so its visual is connected before the
             // first long piece of work (created lazily, it did not show the first time folders were dropped).
-            ContentRendered += (s, e) => EnsureBusyCircle();
+            ContentRendered += (s, e) => EnsureBusyCircle();            
 
             bankListSource = new CompositeCollection
             {
@@ -502,30 +503,37 @@ namespace Gekko
             busyCircle?.Shutdown();
             try
             {
-                UserSettings s = Settings;
-                Rect r = WindowState == WindowState.Normal ? new Rect(Left, Top, ActualWidth, ActualHeight) : RestoreBounds;
-                if (!r.IsEmpty)
-                {
-                    s.CompareWindowLeftDistance = r.Left;
-                    s.CompareWindowTopDistance = r.Top;
-                    s.CompareWindowWidth = r.Width;
-                    s.CompareWindowHeight = r.Height;
-                }
-                s.CompareWindowSplitterDistance1 = diagramHidden ? savedBankListHeight.Value : BankListRow.ActualHeight;
-                // Only when the controls are shown; otherwise keep the height from when they were.
-                // Always saved as the height for 3 circles (Window_Loaded shrinks it again for 2).
-                if (!diagramHidden)
-                {
-                    double venn = VennRow.ActualHeight;
-                    if (layoutSlots == 2 && Venn.ActualWidth > 0)
-                        venn += VennView.ThirdCircleHeight(Venn.RadiusFor(Venn.ActualWidth, Venn.ActualHeight, 2));
-                    s.CompareWindowSplitterDistance2 = venn;
-                }
-                s.Save();
+                SaveLayout();
+                SaveResume();
+                Settings.Save();
             }
             catch (Exception)
             {
                 // Failing to save the layout must never prevent closing the window.
+            }
+        }
+
+        /// <summary>The window's size, place and splitters into the user settings (not saved to disk here).</summary>
+        void SaveLayout()
+        {
+            UserSettings s = Settings;
+            Rect r = WindowState == WindowState.Normal ? new Rect(Left, Top, ActualWidth, ActualHeight) : RestoreBounds;
+            if (!r.IsEmpty)
+            {
+                s.CompareWindowLeftDistance = r.Left;
+                s.CompareWindowTopDistance = r.Top;
+                s.CompareWindowWidth = r.Width;
+                s.CompareWindowHeight = r.Height;
+            }
+            s.CompareWindowSplitterDistance1 = diagramHidden ? savedBankListHeight.Value : BankListRow.ActualHeight;
+            // Only when the controls are shown; otherwise keep the height from when they were.
+            // Always saved as the height for 3 circles (Window_Loaded shrinks it again for 2).
+            if (!diagramHidden)
+            {
+                double venn = VennRow.ActualHeight;
+                if (layoutSlots == 2 && Venn.ActualWidth > 0)
+                    venn += VennView.ThirdCircleHeight(Venn.RadiusFor(Venn.ActualWidth, Venn.ActualHeight, 2));
+                s.CompareWindowSplitterDistance2 = venn;
             }
         }
 
@@ -626,23 +634,30 @@ namespace Gekko
             UpdateFilterHint();
         }
 
-        /// <summary>The hint under the filter box and its tooltip, for the state and the Regex choice.</summary>
+        /// <summary>
+        /// The tooltip of the filter box and the Regex box (the same text on both), for the state and the Regex choice.
+        /// An error in the applied filter comes first.
+        /// </summary>
         void UpdateFilterHint()
         {
             bool regex = RegexCheck.IsChecked == true;
+            string hint;
             if (state == CompareState.Folders)
-                FilterHint.Text = regex
+                hint = regex
                     ? "Data files: regular expression, case-insensitive, e.g. \\.gbk$"
                     : "Data files: wildcards * and ?, patterns separated by spaces, - excludes, e.g. *.gbk -old\\*";
             else
-                FilterHint.Text = regex
+                hint = regex
                     ? "Series: regular expression, case-insensitive, e.g. ^x\\d+$"
                     : "Series: wildcards * and ?, patterns separated by spaces, - excludes, e.g. p* q* -pa* -pd*";
+            string tip = (filterError != null ? filterError + "\n\n" : "") + hint + "\n\n" + FilterTip;
+            FilterBox.ToolTip = tip;
+            RegexCheck.ToolTip = tip;
         }
 
         string FilterTip => state == CompareState.Folders
             ? "Only these data files are compared (matched against the file name and the path inside the folder, e.g. *.gbk or sub\\*.gbk). A pattern starting with - leaves files out, e.g. *.gbk -old\\*. Empty: all files."
-            : "Only these series are compared. A pattern starting with - leaves series out: p* q* -pa* -pd* is all p... and q... series except pa... and pd.... Empty: all series.";
+            : "Only these series are compared. A pattern starting with - leaves series out: p* q* -pa* -pd* is all p... and q... series except pa... and pd.... Empty: all series. A ticked File list (below) restricts the series further.";
 
         void LoadView()
         {
@@ -665,7 +680,8 @@ namespace Gekko
             Title = folders ? "Compare folders" : "Compare databanks";
             UpdateFreqBar();
             UpdateFilterHint();
-            FilterBox.ToolTip = FilterTip;
+            UpdateFileListControls();
+            UpdateResumeButton();
             NamesText.Visibility = folders ? Visibility.Collapsed : Visibility.Visible;
             FilesList.Visibility = folders ? Visibility.Visible : Visibility.Collapsed;
             IgnoreDimsCheck.Visibility = folders ? Visibility.Collapsed : Visibility.Visible;
@@ -806,41 +822,180 @@ namespace Gekko
 
         // ---------------------------------------------------------------- recent databanks and folders
 
+        /// <summary>The "Recent" lists (LRU, in the user settings): databanks, folders and file lists for the filter.</summary>
+        enum RecentKind { Banks, Folders, FileLists }
+
+        static RecentKind KindOf(bool folders)
+        {
+            return folders ? RecentKind.Folders : RecentKind.Banks;
+        }
+
         static List<string> LoadRecent(bool folders)
         {
-            string text = (folders ? Settings.CompareRecentFolders : Settings.CompareRecentBanks) ?? "";
+            return LoadRecent(KindOf(folders));
+        }
+
+        static List<string> LoadRecent(RecentKind kind)
+        {
+            string text = (kind == RecentKind.Folders ? Settings.CompareRecentFolders
+                         : kind == RecentKind.FileLists ? Settings.CompareRecentFileLists
+                         : Settings.CompareRecentBanks) ?? "";
             return text.Split(new[] { RecentSeparator }, StringSplitOptions.RemoveEmptyEntries).ToList();
         }
 
-        static void SaveRecent(bool folders, List<string> paths)
+        static void SaveRecent(RecentKind kind, List<string> paths)
         {
             try
             {
                 string text = string.Join(RecentSeparator.ToString(), paths.Take(MaxRecentBanks));
-                if (folders) Settings.CompareRecentFolders = text;
+                if (kind == RecentKind.Folders) Settings.CompareRecentFolders = text;
+                else if (kind == RecentKind.FileLists) Settings.CompareRecentFileLists = text;
                 else Settings.CompareRecentBanks = text;
                 Settings.Save();
             }
             catch (Exception)
             {
-                // The list is a convenience; never fail loading a bank or folder because of it.
+                // The list is a convenience; never fail loading a bank, folder or file list because of it.
             }
         }
 
         /// <summary>Moves (or adds) the path to the top of the LRU list.</summary>
         static void TouchRecent(bool folders, string path)
         {
+            TouchRecent(KindOf(folders), path);
+        }
+
+        static void TouchRecent(RecentKind kind, string path)
+        {
             if (string.IsNullOrEmpty(path)) return;
-            List<string> paths = LoadRecent(folders);
+            List<string> paths = LoadRecent(kind);
             paths.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
             paths.Insert(0, path);
-            SaveRecent(folders, paths);
+            SaveRecent(kind, paths);
         }
 
         static void ForgetRecent(bool folders, string path)
         {
-            List<string> paths = LoadRecent(folders);
-            if (paths.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase)) > 0) SaveRecent(folders, paths);
+            ForgetRecent(KindOf(folders), path);
+        }
+
+        static void ForgetRecent(RecentKind kind, string path)
+        {
+            List<string> paths = LoadRecent(kind);
+            if (paths.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase)) > 0) SaveRecent(kind, paths);
+        }
+
+        // ---------------------------------------------------------------- Resume and Reset
+
+        // What was in the lists when the window was last closed, for [Resume] (in the user setting CompareResume):
+        //   "3|D>c:\a.gbk|D>c:\b.gbk|F>c:\folder1"
+        // The first field is the compare mode (2 or 3 first); then the databanks (D>) and folders (F>) in list order.
+        // '|' and '>' cannot occur in a Windows path. A list that is empty at closing keeps what was saved before,
+        // so opening and closing an empty window does not lose it.
+        const string ResumeBankTag = "D>", ResumeFolderTag = "F>";
+
+        sealed class ResumeInfo
+        {
+            public bool Compare3 = true;
+            public List<string> Banks = new List<string>();
+            public List<string> Folders = new List<string>();
+        }
+
+        static ResumeInfo LoadResume()
+        {
+            var info = new ResumeInfo();
+            string text = Settings.CompareResume ?? "";
+            string[] fields = text.Split(new[] { RecentSeparator }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (string field in fields)
+            {
+                if (field == "2" || field == "3") info.Compare3 = field == "3";
+                else if (field.StartsWith(ResumeBankTag, StringComparison.Ordinal)) info.Banks.Add(field.Substring(ResumeBankTag.Length));
+                else if (field.StartsWith(ResumeFolderTag, StringComparison.Ordinal)) info.Folders.Add(field.Substring(ResumeFolderTag.Length));
+            }
+            return info;
+        }
+
+        /// <summary>
+        /// Called when the window closes (and before Reset). The Datafiles list is not saved while folders are selected
+        /// (its rows are then copies of a file in the folders, not databanks of the user's own).
+        /// </summary>
+        void SaveResume()
+        {
+            ResumeInfo info = LoadResume();
+            List<string> bankPaths = bankItems.Select(b => b.Bank?.FilePath).Where(p => !string.IsNullOrEmpty(p)).ToList();
+            List<string> folderPaths = folderItems.Select(f => f.FolderPath).Where(p => !string.IsNullOrEmpty(p)).ToList();
+            bool saveBanks = bankPaths.Count > 0 && !DatafilesLocked;
+            bool saveFolders = folderPaths.Count > 0;
+            if (!saveBanks && !saveFolders) return;
+            if (saveBanks) info.Banks = bankPaths;
+            if (saveFolders) info.Folders = folderPaths;
+            info.Compare3 = compare3Choice;
+            var fields = new List<string> { info.Compare3 ? "3" : "2" };
+            fields.AddRange(info.Banks.Select(p => ResumeBankTag + p));
+            fields.AddRange(info.Folders.Select(p => ResumeFolderTag + p));
+            Settings.CompareResume = string.Join(RecentSeparator.ToString(), fields);
+        }
+
+        /// <summary>
+        /// [Resume] is enabled while the list of the current state is empty and something was saved for it (and, in the
+        /// Datafiles state, no folders are selected). The tooltip says what it loads.
+        /// </summary>
+        void UpdateResumeButton()
+        {
+            if (ResumeButton == null) return;
+            bool folders = state == CompareState.Folders;
+            ResumeInfo info = LoadResume();
+            List<string> paths = folders ? info.Folders : info.Banks;
+            bool can = banks.Count == 0 && paths.Count > 0 && (folders || !DatafilesLocked);
+            ResumeButton.IsEnabled = can;
+            string what = folders ? "folders" : "databanks";
+            ResumeButton.ToolTip = paths.Count == 0
+                ? "Load the " + what + " that were in the list when the window was last closed (none saved yet)"
+                : "Load the " + what + " that were in the list when the window was last closed, comparing the first "
+                  + (info.Compare3 ? "3" : "2") + ":\n" + string.Join("\n", paths.Select((p, i) => (i + 1) + ". " + p))
+                  + (can ? "" : banks.Count > 0 ? "\n\n(Only while the list is empty: use Reset first.)"
+                                                : "\n\n(Not while folders are selected.)");
+            ToolTipService.SetShowOnDisabled(ResumeButton, true);
+        }
+
+        void ResumeButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (!ready || busy || banks.Count > 0) return;
+            bool folders = state == CompareState.Folders;
+            ResumeInfo info = LoadResume();
+            List<string> paths = folders ? info.Folders : info.Banks;
+            if (paths.Count == 0) return;
+            List<string> found = paths.Where(p => folders ? Directory.Exists(p) : File.Exists(p)).ToList();
+            List<string> missing = paths.Except(found).ToList();
+            if (found.Count == 0)
+            {
+                SetStatus("None of the " + (folders ? "folders" : "databanks") + " from last time exist any more: " + string.Join(", ", missing) + ".");
+                return;
+            }
+            compare3Choice = info.Compare3;  // BanksChanged sets "first 2" / "first 3" from it
+            if (folders) AddFolders(found.ToArray(), 0);
+            else AddFiles(found.ToArray(), 0);
+            if (missing.Count > 0) SetStatus(StatusText.Text + " Not found any more: " + string.Join(", ", missing) + ".");
+            UpdateResumeButton();
+        }
+
+        /// <summary>
+        /// [Reset]: the window as if it had just been opened. A new window replaces this one, at the same place (the
+        /// layout is saved first, so the new one starts from it, like a window opened anew). Closing this one saves
+        /// the lists for [Resume], so the new window can bring them back.
+        /// If Gekko keeps a reference to the open compare window somewhere, point it to 'fresh' here.
+        /// </summary>
+        void ResetButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (busy) return;
+            SaveLayout();
+            SaveResume();
+            var fresh = new WindowCompare();
+            if (Owner != null && Owner.IsLoaded) fresh.Owner = Owner;
+            if (WindowState == WindowState.Maximized) fresh.WindowState = WindowState.Maximized;
+            fresh.Show();
+            Close();
+            fresh.Activate();
         }
 
         static bool IsIn(ObservableCollection<BankItem> list, string path)
@@ -937,6 +1092,7 @@ namespace Gekko
             if (!ready) return;
             UpdateDropAndList();
             UpdateOpenedFromText();
+            UpdateResumeButton();
             busy = true;
             try
             {
@@ -1137,8 +1293,177 @@ namespace Gekko
             filterError = error;
             if (error != null) SetStatus(error);
             UpdateEditLook(FilterBox);
-            FilterBox.ToolTip = error ?? FilterTip;
+            UpdateFilterHint();
+            // Datafiles: the file list (when loaded and ticked) restricts the series to the names in it, on top of the box.
+            if (state == CompareState.Datafiles) filter = WithFileList(filter);
             return filter;
+        }
+
+        // ---------------------------------------------------------------- the file list (Datafiles filter)
+
+        // A list of series names read from a text file (one per line), below the Regex box. While it is loaded and
+        // ticked, only series in the list are compared (and the filter box applies on top of that). Datafiles only:
+        // the Folders state filters data files, not series.
+        string fileListPath;
+        HashSet<string> fileListNames;  // without frequency, case-insensitive
+
+        bool FileListOn => fileListNames != null && FileListCheck.IsChecked == true;
+
+        Func<string, bool> WithFileList(Func<string, bool> filter)
+        {
+            if (!FileListOn) return filter;
+            HashSet<string> names = fileListNames;
+            return name => names.Contains(G.Chop_RemoveFreq(name)) && (filter == null || filter(name));
+        }
+
+        /// <summary>The file list row: Datafiles only; the box can only be ticked while a list is loaded.</summary>
+        void UpdateFileListControls()
+        {
+            Visibility v = state == CompareState.Datafiles ? Visibility.Visible : Visibility.Collapsed;
+            FileListPanel.Visibility = v;
+            FileListText.Visibility = v;
+            FileListCheck.IsEnabled = fileListNames != null;
+            if (fileListNames == null)
+            {
+                FileListText.Text = "No list loaded";
+                FileListText.ToolTip = null;
+            }
+            else
+            {
+                FileListText.Text = System.IO.Path.GetFileName(fileListPath) + " (" + fileListNames.Count.ToString(Inv)
+                                    + (fileListNames.Count == 1 ? " name)" : " names)");
+                FileListText.ToolTip = fileListPath;
+            }
+        }
+
+        void FileListCheck_Changed(object sender, RoutedEventArgs e)
+        {
+            if (!ready || busy) return;
+            ApplyFileList();
+        }
+
+        /// <summary>The list was loaded or (un)ticked: Datafiles compares again (the Folders state does not use it).</summary>
+        void ApplyFileList()
+        {
+            UpdateFileListControls();
+            if (state == CompareState.Datafiles)
+            {
+                using (ShowBusy()) Recompute();
+            }
+            else MarkDirty(CompareState.Datafiles, DirtyRecompute);
+        }
+
+        void FileListOpen_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Choose a list of series names (one per line)",
+                Filter = "Text files (*.txt;*.lst)|*.txt;*.lst|All files (*.*)|*.*",
+                CheckFileExists = true
+            };
+            string last = fileListPath ?? LoadRecent(RecentKind.FileLists).FirstOrDefault();
+            try
+            {
+                string dir = last == null ? null : System.IO.Path.GetDirectoryName(last);
+                if (dir != null && Directory.Exists(dir)) dialog.InitialDirectory = dir;
+            }
+            catch (Exception)
+            {
+                // Just no initial folder.
+            }
+            if (dialog.ShowDialog(this) == true) LoadFileList(dialog.FileName);
+        }
+
+        /// <summary>The [Recent] button of the file list: the most recently used list files (LRU).</summary>
+        void FileListRecent_Click(object sender, RoutedEventArgs e)
+        {
+            var button = (Button)sender;
+            var menu = new ContextMenu { PlacementTarget = button, Placement = PlacementMode.Bottom };
+            List<string> paths = LoadRecent(RecentKind.FileLists);
+            if (paths.Count == 0)
+                menu.Items.Add(new MenuItem { Header = new TextBlock { Text = "No recent list files" }, IsEnabled = false });
+            for (int i = 0; i < paths.Count; i++)
+            {
+                string path = paths[i];
+                bool loaded = string.Equals(path, fileListPath, StringComparison.OrdinalIgnoreCase);
+                var header = new StackPanel { Orientation = Orientation.Horizontal };
+                header.Children.Add(new TextBlock { Text = (i + 1) + ".", Width = 26 });
+                header.Children.Add(new TextBlock
+                {
+                    Text = System.IO.Path.GetFileName(path),
+                    MinWidth = 160,
+                    Margin = new Thickness(0, 0, 16, 0),
+                    FontWeight = loaded ? FontWeights.SemiBold : FontWeights.Normal
+                });
+                header.Children.Add(new TextBlock { Text = path, Foreground = RecentPathBrush });
+                var item = new MenuItem
+                {
+                    Header = header,
+                    ToolTip = loaded ? "Loaded now: click to read it again" : null
+                };
+                item.Click += (o, args) => LoadFileList(path);
+                menu.Items.Add(item);
+            }
+            menu.IsOpen = true;
+        }
+
+        /// <summary>
+        /// Reads the list file: one series name per line, without frequency
+        /// empty lines are skipped. The loaded list starts ticked.
+        /// </summary>
+        void LoadFileList(string path)
+        {
+            if (!File.Exists(path))
+            {
+                ForgetRecent(RecentKind.FileLists, path);
+                SetStatus(path + " no longer exists and was removed from the recent list.");
+                return;
+            }
+            HashSet<string> names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                //names = new HashSet<string>(
+                //    File.ReadAllLines(path)
+                //        .Select(line => G.Chop_RemoveFreq(line.Trim()))
+                //        .Where(line => line.Length > 0),
+                //    StringComparer.OrdinalIgnoreCase);                
+
+                List m = O.GetRawListElements(path);
+
+                int i = 0;
+                foreach (var item in m.list)
+                {
+                    i++;
+                    ScalarString ss = item as ScalarString;
+                    if (ss == null)
+                    {
+                        SetStatus("Could not read " + System.IO.Path.GetFileName(path) + ": " + "Element #" + i + ": is not a string");
+                        return;
+                    }
+                    names.Add(G.Chop_RemoveFreq(O.ConvertToString(ss)));
+                }
+            }
+            catch (Exception ex)
+            {
+                SetStatus("Could not read " + System.IO.Path.GetFileName(path) + ": " + ex.Message);
+                return;
+            }
+            fileListPath = path;
+            fileListNames = names;
+            TouchRecent(RecentKind.FileLists, path);
+            busy = true;
+            try
+            {
+                FileListCheck.IsEnabled = true;
+                FileListCheck.IsChecked = true;
+            }
+            finally
+            {
+                busy = false;
+            }
+            ApplyFileList();
+            SetStatus("File list " + System.IO.Path.GetFileName(path) + " loaded: " + names.Count + " names."
+                      + (state == CompareState.Datafiles ? "" : " It filters the series in the Datafiles view."));
         }
 
         /// <summary>
@@ -3214,10 +3539,6 @@ namespace Gekko
         }
 
         /// <summary>
-        /// Alt+1/2/3 focus on a bank/folder (again: show all). Ctrl+Up / Ctrl+Down jump between the series of the
-        /// Values tab (the files of the Details tab); Ctrl+D hides or shows diagram and controls.
-        /// </summary>
-        /// <summary>
         /// Esc closes the window. This is the bubbling KeyDown, so Esc that something else uses first (closing a menu,
         /// undoing typing in a period box, cancelling a splitter drag) does not close it.
         /// </summary>
@@ -3228,12 +3549,34 @@ namespace Gekko
             Close();
         }
 
+        /// <summary>
+        /// Alt+1/2/3 focus on a bank/folder (again: show all). Ctrl+Up / Ctrl+Down jump between the series of the
+        /// Values tab (the files of the Details tab); F11 or Alt+Enter hides or shows the list, diagram and controls
+        /// (pressed again: shows them).
+        /// </summary>
         void Window_PreviewKeyDown(object sender, KeyEventArgs e)
-        {
+        {               
+            // Check for F11 OR Alt + V
+            bool isF11 = e.Key == Key.F11;
+            bool isAltV = Keyboard.Modifiers == ModifierKeys.Alt && e.SystemKey == Key.V;
+
+            if (isF11 || isAltV)
+            {
+                ToggleDiagram();
+                e.Handled = true;
+                return;
+            }
+
             if (Keyboard.Modifiers == ModifierKeys.Alt)
             {
                 // With Alt held, WPF reports the key as Key.System and the real key in SystemKey.
                 Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+                if (key == Key.Enter)
+                {
+                    ToggleDiagram();
+                    e.Handled = true;
+                    return;
+                }
                 int slot = key == Key.D1 || key == Key.NumPad1 ? 0
                          : key == Key.D2 || key == Key.NumPad2 ? 1
                          : key == Key.D3 || key == Key.NumPad3 ? 2 : -1;
@@ -3245,12 +3588,6 @@ namespace Gekko
                 return;
             }
             if (Keyboard.Modifiers != ModifierKeys.Control) return;
-            if (e.Key == Key.D)
-            {
-                ToggleDiagram();
-                e.Handled = true;
-                return;
-            }
             if (e.Key != Key.Up && e.Key != Key.Down) return;
             if (!Equals(Tabs.SelectedItem, ValuesTab))
             {
@@ -3334,8 +3671,8 @@ namespace Gekko
                 Height = 12
             };
             DiagramToggle.ToolTip = diagramHidden
-                ? "Show the list, the diagram and the controls again (Ctrl+D)"
-                : "Hide the list, the diagram and the controls to give the tabs more room (Ctrl+D)";
+                ? "Show the list, the diagram and the controls again (F11 or Alt+Enter)"
+                : "Hide the list, the diagram and the controls to give the tabs more room (F11 or Alt+Enter)";
         }
 
         // ---------------------------------------------------------------- controls
@@ -3355,7 +3692,7 @@ namespace Gekko
         void RegexCheck_Changed(object sender, RoutedEventArgs e)
         {
             if (!ready) return;
-            UpdateFilterHint();
+            UpdateFilterHint();  // the tooltips depend on the Regex choice
             if (loadingFilter) return;
             View.FilterRegex = RegexCheck.IsChecked == true;
             View.FilterText = FilterBox.Text;
@@ -4562,6 +4899,9 @@ namespace Gekko
         static readonly Brush TextBrush = BankColors.FromRgb(0x44, 0x44, 0x44);
         static readonly Brush MutedBrush = BankColors.FromRgb(0x88, 0x88, 0x88);
 
+        /// <summary>Fewer bars than this are drawn with the width and spacing they would have with this many.</summary>
+        const int MinSlots = 20;
+
         string title = "";
         PeriodAxis axis;
         int[] counts;
@@ -4631,7 +4971,8 @@ namespace Gekko
             }, left, 4);
 
             int n = last - first + 1;   // the bars shown: offsets first..last on the axis
-            double slot = pw / n;
+            // With few bars, space and size them as if there were MinSlots (from the left), so they do not get too broad.
+            double slot = pw / Math.Max(n, MinSlots);
             int maxCount = 0;
             for (int k = first; k <= last; k++) maxCount = Math.Max(maxCount, counts[k]);
 
