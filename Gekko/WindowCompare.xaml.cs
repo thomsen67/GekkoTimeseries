@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -308,18 +309,19 @@ namespace Gekko
         FileSelection fileSelection;                                      // Folders: the area filter, resolved
         List<FileComparison> shownFiles = new List<FileComparison>();     // Folders: files passing all filters
 
-        // Datafiles, Values tab: all series of the Names list in one text. blockStarts[k] is the line where series
-        // blockSeries[k] starts; Previous/Next jump between them. The text is only built while the tab is shown.
+        // Datafiles, Values tab: all series of the Names list, as lines of the virtualizing ValuesList (valuesLines makes
+        // them on demand). blockStarts[k] is the line where series blockSeries[k] starts; Previous/Next jump between
+        // them. The list is only set up while the tab is shown.
         List<SeriesComparison> navList = new List<SeriesComparison>();
         readonly List<int> blockStarts = new List<int>();
         readonly List<SeriesComparison> blockSeries = new List<SeriesComparison>();
         bool valuesDirty = true;
-        int? pendingValuesBlock;  // scroll to this series once the text box is laid out
+        int? pendingValuesBlock;  // scroll to this series once the list is laid out
         int valuesBlock = -1;     // the series shown at the top: set by jumps, and by scrolling by hand
         double valuesOffset = double.NaN;  // the scroll position valuesBlock belongs to
         bool applyingValuesScroll;
-        string valuesTopName;     // the series at the top of the text, kept when the text is built again
-        const int MaxValueLines = 100000;
+        string valuesTopName;     // the series at the top of the list, kept when the list is set up again
+        ValuesLineList valuesLines;  // the lines of the Values list; null while DevText shows (a message, or Folders)
 
         List<FileComparison> fileNav = new List<FileComparison>();
         int fileNavIndex = -1;
@@ -2933,17 +2935,16 @@ namespace Gekko
         /// <summary>[Copy] in the Values tab (Details in the Folders state): its whole text.</summary>
         void CopyValues_Click(object sender, RoutedEventArgs e)
         {
+            if (valuesLines != null && ValuesList.IsVisible)
+            {
+                string all;
+                using (ShowBusy()) all = AllValuesText();
+                CopyText(all, "Values copied to the clipboard (" + valuesLines.Count.ToString("N0", Inv) + " lines).");
+                return;
+            }
             string text = DevText.Text;
             if (string.IsNullOrEmpty(text)) return;
-            try
-            {
-                Clipboard.SetText(text);
-                SetStatus((state == CompareState.Folders ? "Details" : "Values") + " copied to the clipboard.");
-            }
-            catch (Exception ex)
-            {
-                SetStatus("Could not copy to the clipboard: " + ex.Message);
-            }
+            CopyText(text, (state == CompareState.Folders ? "Details" : "Values") + " copied to the clipboard.");
         }
 
         /// <summary>Right-click Copy on a cell of the list (Name, Series/Files, Full path): the cell's text.</summary>
@@ -3357,11 +3358,7 @@ namespace Gekko
             if (!Equals(Tabs.SelectedItem, ValuesTab)) Tabs.SelectedItem = ValuesTab;
             else if (valuesDirty) BuildValuesText();
             int block = blockSeries.FindIndex(c => ReferenceEquals(c, target));
-            if (block < 0)
-            {
-                SetStatus(CompareEngine.Freqpretty(target.Name) + " is left out of the Values text (too many series). Narrow the selection to see it.");
-                return;
-            }
+            if (block < 0) return;
             ScrollValuesToBlock(block);
         }
 
@@ -3387,9 +3384,10 @@ namespace Gekko
         }
 
         /// <summary>
-        /// All series of the Names list in one text, for the selected periods, in the order of the Names list. Per
-        /// series only its table (see CompareEngine.FormatComparison and ValuesLayout), then an empty line.
-        /// The series that was at the top stays at the top. Previous/Next jump between the series.
+        /// All series of the Names list, for the selected periods, in the order of the Names list. Per series only its
+        /// table (see CompareEngine.FormatComparison and ValuesLayout), then an empty line. Nothing is formatted here:
+        /// only the number of lines of each series is counted, and ValuesLineList makes the lines the list shows. So
+        /// there is no limit on the number of series. The series that was at the top stays at the top.
         /// </summary>
         void BuildValuesText()
         {
@@ -3404,8 +3402,7 @@ namespace Gekko
             {
                 NavText.Text = "";
                 LegendText.Text = "";
-                DevText.Text = devMessage;
-                DevText.ScrollToHome();
+                ShowValuesMessage(devMessage);
                 PrevButton.IsEnabled = false;
                 NextButton.IsEnabled = false;
                 return;
@@ -3413,6 +3410,10 @@ namespace Gekko
 
             int from = PeriodFrom, to = PeriodTo;
             bool onlyFound = OnlyFoundCheck.IsChecked == true;
+            CheckKind checkNow = check;
+            int slotMask = selection.SlotMask;
+            bool showRobust = ShowRobustCheck.IsChecked == true;
+            DeviationSort sortBy = SortByDeviation ? SortChoice : DeviationSort.None;
 
             // The first column is as wide as the longest name shown (or period), so all the tables line up.
             int firstWidth = 0;
@@ -3422,34 +3423,35 @@ namespace Gekko
                 firstWidth = ValuesLayout.FirstColumnWidth(navList.Select(c => CompareEngine.Freqpretty(c.Name)), periods);
             }
 
-            // Only the tables (see CompareEngine.FormatComparison), each followed by an empty line.
-            var sb = new StringBuilder();
+            // Where each series starts: its name line, the rule, its periods and an empty line.
+            var starts = new int[navList.Count + 1];
             int line = 0;
-            foreach (SeriesComparison c in navList)
+            for (int i = 0; i < navList.Count; i++)
             {
-                if (line >= MaxValueLines) break;
+                SeriesComparison c = navList[i];
+                starts[i] = line;
                 blockStarts.Add(line);
                 blockSeries.Add(c);
-                DeviationListing listing = CompareEngine.FormatComparison(c, from, to, check, selection.SlotMask, onlyFound,
-                                                                          CompareEngine.Freqpretty(c.Name), firstWidth, settings,
-                                                                          ShowRobustCheck.IsChecked == true,
-                                                                          SortByDeviation ? SortChoice : DeviationSort.None);
-                foreach (string l in listing.Lines)
-                {
-                    sb.Append(l).Append("\r\n");
-                    line++;
-                }
-                sb.Append("\r\n");
-                line++;
+                line += 2 + CompareEngine.CountShownPeriods(c, from, to, checkNow, slotMask, onlyFound) + 1;
             }
-            if (blockSeries.Count < navList.Count)
-                SetStatus("The Values tab shows the first " + blockSeries.Count + " of " + navList.Count + " series, to keep the text "
-                          + "manageable. Narrow the selection (a red number, a histogram bar or the filter) to see the others.");
+            starts[navList.Count] = line;
+
+            Func<SeriesComparison, List<string>> format = c =>
+            {
+                List<string> lines = CompareEngine.FormatComparison(c, from, to, checkNow, slotMask, onlyFound,
+                                                                    CompareEngine.Freqpretty(c.Name), firstWidth, settings,
+                                                                    showRobust, sortBy).Lines;
+                lines.Add("");
+                return lines;
+            };
 
             LegendText.Text = string.Join("   ", Enumerable.Range(0, current.SlotCount).Where(s => current.Active[s])
-                                                          .Select(s => "(" + (s + 1) + ") " + current.Banks[s].Name));                              
-            DevText.Text = sb.ToString();
-            DevText.Select(0, 0);
+                                                          .Select(s => "(" + (s + 1) + ") " + current.Banks[s].Name));
+            valuesLines = new ValuesLineList(new List<SeriesComparison>(navList), starts, format, ValuesLineWidth(firstWidth));
+            ValuesList.ItemsSource = valuesLines;
+            ValuesList.Visibility = Visibility.Visible;
+            DevText.Visibility = Visibility.Collapsed;
+            DevText.Text = "";
 
             int target = 0;
             if (keep != null)
@@ -3460,18 +3462,74 @@ namespace Gekko
             ScrollValuesToBlock(target);
         }
 
-        /// <summary>Scrolls the Values text so that the series starts at the top (once the text box is laid out).</summary>
+        /// <summary>The text box instead of the list: a message (nothing selected), or the Details of the Folders state.</summary>
+        void ShowValuesMessage(string text)
+        {
+            valuesLines = null;
+            ValuesList.ItemsSource = null;
+            ValuesList.Visibility = Visibility.Collapsed;
+            FindBar.Visibility = Visibility.Collapsed;
+            DevText.Visibility = Visibility.Visible;
+            DevText.Text = text ?? "";
+            DevText.Select(0, 0);
+            DevText.ScrollToHome();
+        }
+
+        /// <summary>
+        /// The width in pixels of the widest line the Values list can have with this first column: every line gets it,
+        /// so the horizontal scrollbar stays the same while scrolling (a virtualizing list only measures the lines shown).
+        /// </summary>
+        double ValuesLineWidth(int firstWidth)
+        {
+            int chars = firstWidth
+                        + 3 * (ValuesLayout.Level.Width + ValuesLayout.Level.Pad)
+                        + ValuesLayout.Abs.Width + ValuesLayout.Abs.Pad
+                        + ValuesLayout.Pct.Width + ValuesLayout.Pct.Pad
+                        + ValuesLayout.Robust.Width
+                        + ValuesLayout.MarkGap + 24;  // room for "+++" or "SORT = ..."
+            var sample = new FormattedText("0000000000", CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+                                           new Typeface(ValuesList.FontFamily, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal),
+                                           ValuesList.FontSize, Brushes.Black);
+            return Math.Ceiling(chars * sample.WidthIncludingTrailingWhitespace / 10);
+        }
+
+        /// <summary>The scroll viewer inside the Values list (null before it is laid out).</summary>
+        ScrollViewer ValuesScroll => FindDescendant<ScrollViewer>(ValuesList);
+
+        static T FindDescendant<T>(DependencyObject parent) where T : DependencyObject
+        {
+            int n = VisualTreeHelper.GetChildrenCount(parent);
+            for (int i = 0; i < n; i++)
+            {
+                DependencyObject child = VisualTreeHelper.GetChild(parent, i);
+                var found = child as T ?? FindDescendant<T>(child);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        /// <summary>Scrolls the Values list so that the series starts at the top (once the list is laid out).</summary>
         void ScrollValuesToBlock(int block)
         {
             pendingValuesBlock = block;
             valuesBlock = block;
             ShowValuesNav();
-            if (DevText.IsVisible) ApplyPendingValuesScroll();
+            if (ValuesList.IsVisible) ApplyPendingValuesScroll();
+        }
+
+        /// <summary>Scrolls so that this line is at the top (the list scrolls by whole lines: the offset is a line number).</summary>
+        void ScrollValuesToLine(int line)
+        {
+            ValuesList.UpdateLayout();
+            ScrollViewer sv = ValuesScroll;
+            if (sv == null) return;
+            sv.ScrollToVerticalOffset(Math.Max(0, line));
+            ValuesList.UpdateLayout();
         }
 
         void ApplyPendingValuesScroll()
         {
-            if (!pendingValuesBlock.HasValue || !DevText.IsVisible) return;
+            if (!pendingValuesBlock.HasValue || !ValuesList.IsVisible) return;
             if (blockStarts.Count == 0)
             {
                 pendingValuesBlock = null;
@@ -3480,18 +3538,16 @@ namespace Gekko
             applyingValuesScroll = true;
             try
             {
-                DevText.UpdateLayout();
-                double height = ValuesLineHeight();
-                if (height <= 0) return;  // not laid out yet: DevText_IsVisibleChanged tries again
+                ValuesList.UpdateLayout();
+                ScrollViewer sv = ValuesScroll;
+                if (sv == null) return;  // not laid out yet: ValuesList_IsVisibleChanged tries again
                 int block = Math.Max(0, Math.Min(pendingValuesBlock.Value, blockStarts.Count - 1));
                 pendingValuesBlock = null;
-                // A couple of pixels higher, so the series' first line is never cut (what shows above it is the empty
-                // line that ends the series before). Near the end the text cannot scroll that far; valuesBlock still
-                // says which series was jumped to, so Next keeps going.
-                DevText.ScrollToVerticalOffset(Math.Max(0, blockStarts[block] * height - 2));
-                DevText.UpdateLayout();
+                // Near the end the list cannot scroll that far; valuesBlock still says which series was jumped to,
+                // so Next keeps going.
+                ScrollValuesToLine(blockStarts[block]);
                 valuesBlock = block;
-                valuesOffset = DevText.VerticalOffset;
+                valuesOffset = sv.VerticalOffset;
                 ShowValuesNav();
             }
             finally
@@ -3500,18 +3556,11 @@ namespace Gekko
             }
         }
 
-        /// <summary>One font and no wrapping: all lines of the Values text have the same height.</summary>
-        double ValuesLineHeight()
-        {
-            int count = DevText.LineCount;
-            return count > 0 && DevText.ExtentHeight > 0 ? DevText.ExtentHeight / count : 0;
-        }
-
-        /// <summary>The line at the top of the Values text, by the same measure that ApplyPendingValuesScroll scrolls with.</summary>
+        /// <summary>The line at the top of the Values list.</summary>
         int ValuesTopLine()
         {
-            double height = ValuesLineHeight();
-            return height > 0 ? Math.Max(0, (int)Math.Round(DevText.VerticalOffset / height)) : 0;
+            ScrollViewer sv = ValuesScroll;
+            return sv != null ? Math.Max(0, (int)Math.Round(sv.VerticalOffset)) : 0;
         }
 
         bool valuesScrollScheduled;
@@ -3528,13 +3577,13 @@ namespace Gekko
             }));
         }
 
-        void DevText_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+        void ValuesList_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
         {
-            if (DevText.IsVisible && pendingValuesBlock.HasValue) ScheduleValuesScroll();
+            if (ValuesList.IsVisible && pendingValuesBlock.HasValue) ScheduleValuesScroll();
         }
 
         /// <summary>Scrolling by hand: the series at the top becomes the current one.</summary>
-        void DevText_ScrollChanged(object sender, ScrollChangedEventArgs e)
+        void ValuesList_ScrollChanged(object sender, ScrollChangedEventArgs e)
         {
             if (state != CompareState.Datafiles || blockStarts.Count == 0 || applyingValuesScroll) return;
             if (pendingValuesBlock.HasValue)
@@ -3542,19 +3591,20 @@ namespace Gekko
                 ScheduleValuesScroll();
                 return;
             }
-            if (Math.Abs(DevText.VerticalOffset - valuesOffset) < 0.5) return;  // still where the last jump put it
+            ScrollViewer sv = ValuesScroll;
+            if (sv == null || Math.Abs(sv.VerticalOffset - valuesOffset) < 0.5) return;  // still where the last jump put it
             valuesBlock = BlockAt(ValuesTopLine());
-            valuesOffset = DevText.VerticalOffset;
+            valuesOffset = sv.VerticalOffset;
             ShowValuesNav();
         }
 
-        /// <summary>The current series above the text, and whether Previous/Next can jump.</summary>
+        /// <summary>The current series above the list, and whether Previous/Next can jump.</summary>
         void ShowValuesNav()
         {
             if (valuesBlock < 0 || valuesBlock >= blockStarts.Count) return;
             SeriesComparison c = blockSeries[valuesBlock];
             valuesTopName = c.Name;
-            NavText.Text = CompareEngine.Freqpretty(c.Name) + "   (" + (valuesBlock + 1) + " of " + navList.Count + ")";
+            NavText.Text = CompareEngine.Freqpretty(c.Name) + "   (" + (valuesBlock + 1) + " of " + blockSeries.Count + ")";
             PrevButton.IsEnabled = valuesBlock > 0 || ValuesTopLine() > blockStarts[valuesBlock];
             NextButton.IsEnabled = valuesBlock < blockStarts.Count - 1;
         }
@@ -3567,18 +3617,137 @@ namespace Gekko
             return Math.Max(0, Math.Min(i, blockStarts.Count - 1));
         }
 
+        // ---- copying and finding in the Values list
+
+        /// <summary>Ctrl+C copies the selected lines (in their order); Ctrl+A would select all lines, so it points to [Copy].</summary>
+        void ValuesList_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (Keyboard.Modifiers != ModifierKeys.Control || valuesLines == null) return;
+            if (e.Key == Key.C)
+            {
+                List<ValuesLine> lines = ValuesList.SelectedItems.OfType<ValuesLine>().OrderBy(l => l.Index).ToList();
+                if (lines.Count > 0)
+                    CopyText(string.Join("\r\n", lines.Select(l => l.Text)), lines.Count == 1 ? "1 line copied." : lines.Count + " lines copied.");
+                e.Handled = true;
+            }
+            else if (e.Key == Key.A)
+            {
+                SetStatus("To copy all lines, click Copy.");
+                e.Handled = true;
+            }
+        }
+
+        /// <summary>All lines of the Values list as one text (for [Copy]); built only now.</summary>
+        string AllValuesText()
+        {
+            var sb = new StringBuilder();
+            for (int i = 0; i < valuesLines.Count; i++) sb.Append(valuesLines.TextAt(i)).Append("\r\n");
+            return sb.ToString();
+        }
+
+        void CopyText(string text, string done)
+        {
+            try
+            {
+                Clipboard.SetText(text);
+                SetStatus(done);
+            }
+            catch (Exception ex)
+            {
+                SetStatus("Could not copy to the clipboard: " + ex.Message);
+            }
+        }
+
+        /// <summary>Ctrl+F in the Values tab (Datafiles): shows the find bar.</summary>
+        void OpenFindBar()
+        {
+            FindBar.Visibility = Visibility.Visible;
+            FindResult.Text = "";
+            FindBox.Focus();
+            FindBox.SelectAll();
+        }
+
+        void FindBox_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter)
+            {
+                FindLine(Keyboard.Modifiers == ModifierKeys.Shift ? -1 : 1);
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Escape)
+            {
+                FindClose_Click(sender, e);
+                e.Handled = true;  // not closing the window
+            }
+        }
+
+        void FindNext_Click(object sender, RoutedEventArgs e)
+        {
+            FindLine(1);
+        }
+
+        void FindPrevious_Click(object sender, RoutedEventArgs e)
+        {
+            FindLine(-1);
+        }
+
+        void FindClose_Click(object sender, RoutedEventArgs e)
+        {
+            FindBar.Visibility = Visibility.Collapsed;
+            ValuesList.Focus();
+        }
+
+        /// <summary>
+        /// The next (dir 1) or previous (-1) line containing the find text, not case-sensitive, from the selected line (or
+        /// the top line), going round at the end. The line found is selected and scrolled into view a few lines from the
+        /// top. Each series' lines are made once while searching (ValuesLineList caches them).
+        /// </summary>
+        void FindLine(int dir)
+        {
+            string what = FindBox.Text;
+            if (valuesLines == null || string.IsNullOrEmpty(what) || valuesLines.Count == 0) return;
+            int count = valuesLines.Count;
+            int start = ValuesList.SelectedIndex >= 0 ? ValuesList.SelectedIndex : (dir > 0 ? ValuesTopLine() - 1 : ValuesTopLine());
+            int found = -1;
+            using (ShowBusy())
+            {
+                for (int n = 1; n <= count; n++)
+                {
+                    int line = ((start + dir * n) % count + count) % count;
+                    if (valuesLines.TextAt(line).IndexOf(what, StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        found = line;
+                        break;
+                    }
+                }
+            }
+            if (found < 0)
+            {
+                FindResult.Text = "Not found";
+                return;
+            }
+            bool wrapped = dir > 0 ? found <= start : found >= start;
+            FindResult.Text = "Line " + (found + 1).ToString("N0", Inv) + " of " + count.ToString("N0", Inv)
+                              + (!wrapped ? "" : dir > 0 ? " (from the top again)" : " (from the end again)");
+            ScrollValuesToLine(found - 3);
+            ValuesList.SelectedIndex = found;
+            valuesBlock = BlockAt(found);
+            ShowValuesNav();
+        }
+
         /// <summary>
         /// One file of the Files list: per folder its size, date, series and whether the check finds something; per
         /// pair of folders how they differ in the period. Useful to see what a threshold does.
         /// </summary>
         void ShowCurrentFile()
         {
-            // The Values text of the Datafiles state is built again when that state is shown.
+            // The Values list of the Datafiles state is set up again when that state is shown.
             blockStarts.Clear();
             blockSeries.Clear();
             pendingValuesBlock = null;
             valuesBlock = -1;
             valuesDirty = true;
+            ShowValuesMessage("");
 
             bool has = fileNavIndex >= 0 && fileNavIndex < fileNav.Count && folderResult != null;
             PrevButton.IsEnabled = has && fileNavIndex > 0;
@@ -3587,7 +3756,7 @@ namespace Gekko
             {
                 NavText.Text = "";
                 LegendText.Text = "";
-                DevText.Text = devMessage;
+                ShowValuesMessage(devMessage);
                 return;
             }
 
@@ -3755,6 +3924,12 @@ namespace Gekko
                 return;
             }
             if (Keyboard.Modifiers != ModifierKeys.Control) return;
+            if (e.Key == Key.F && state == CompareState.Datafiles && Equals(Tabs.SelectedItem, ValuesTab) && valuesLines != null)
+            {
+                OpenFindBar();
+                e.Handled = true;
+                return;
+            }
             if (e.Key != Key.Up && e.Key != Key.Down) return;
             if (!Equals(Tabs.SelectedItem, ValuesTab))
             {
@@ -5096,6 +5271,176 @@ namespace Gekko
     // ======================= HISTOGRAM
     // ======================= HISTOGRAM
 
+    /// <summary>Colours shared by the histogram and the Values tab.</summary>
+    public static class CompareColors
+    {
+        /// <summary>Series with data (blue histogram bars) and the name and rule lines of the Values tab: a muted blue.</summary>
+        public static readonly Brush DataBlue = BankColors.FromRgb(0x4F, 0x73, 0x96);
+        public static readonly Brush DataBlueHover = BankColors.FromRgb(0x34, 0x52, 0x6F);
+
+        /// <summary>What the check finds (red histogram bars) and the +++ marks of the Values tab.</summary>
+        public static readonly Brush FoundRed = BankColors.FromRgb(0xB8, 0x45, 0x3C);
+        public static readonly Brush FoundRedHover = BankColors.FromRgb(0x7A, 0x22, 0x1C);
+    }
+
+    /// <summary>
+    /// One line of the Values tab, made on demand by ValuesLineList. Main is the text, Mark the "+++" of a found period
+    /// (drawn in red), Brush the colour of Main (the name and rule lines in blue). Equal when it is the same line of the
+    /// same list, so the ListBox keeps its selection although a line object is made anew each time it is asked for.
+    /// </summary>
+    public sealed class ValuesLine
+    {
+        public ValuesLine(ValuesLineList owner, int index, string main, string mark, Brush brush, double width)
+        {
+            Owner = owner;
+            Index = index;
+            Main = main;
+            Mark = mark;
+            Brush = brush;
+            Width = width;
+        }
+
+        public ValuesLineList Owner { get; }
+        public int Index { get; }
+        public string Main { get; }
+        public string Mark { get; }
+        public Brush Brush { get; }
+        public Brush MarkBrush => CompareColors.FoundRed;
+
+        /// <summary>The width of the widest line, so the horizontal scrollbar does not change while scrolling.</summary>
+        public double Width { get; }
+
+        public string Text => Main + Mark;
+
+        public override bool Equals(object obj)
+        {
+            var other = obj as ValuesLine;
+            return other != null && other.Index == Index && ReferenceEquals(other.Owner, Owner);
+        }
+
+        public override int GetHashCode()
+        {
+            return Index;
+        }
+    }
+
+    /// <summary>
+    /// The lines of the Values tab as a read-only list that makes each line only when it is asked for: the ListBox is
+    /// virtualizing, so it only asks for the lines on screen. No text is built for the whole tab, so 20,000 series of 80
+    /// periods (about 1.7 million lines) scroll as easily as a few.
+    ///
+    /// Per series: the header line (name), the rule, its periods, an empty line. starts[i] is the first line of series i
+    /// (and starts[n] the number of lines), counted beforehand without formatting (CompareEngine.CountShownPeriods). A
+    /// series' lines are formatted together when one of them is needed (format: CompareEngine.FormatComparison) and
+    /// kept in a small cache, so scrolling and searching format each series once.
+    /// </summary>
+    public sealed class ValuesLineList : IList
+    {
+        readonly List<SeriesComparison> series;
+        readonly int[] starts;
+        readonly Func<SeriesComparison, List<string>> format;
+        readonly double width;
+        readonly Dictionary<int, List<string>> cache = new Dictionary<int, List<string>>();
+        const int CacheSize = 256;  // series
+
+        public ValuesLineList(List<SeriesComparison> series, int[] starts, Func<SeriesComparison, List<string>> format, double width)
+        {
+            this.series = series;
+            this.starts = starts;
+            this.format = format;
+            this.width = width;
+        }
+
+        public int Count => starts[series.Count];
+
+        /// <summary>The series (its index) whose lines include this line.</summary>
+        public int SeriesAt(int line)
+        {
+            int i = Array.BinarySearch(starts, 0, series.Count, line);
+            if (i < 0) i = ~i - 1;
+            return Math.Max(0, Math.Min(i, series.Count - 1));
+        }
+
+        /// <summary>The first line of series i.</summary>
+        public int StartOf(int i)
+        {
+            return starts[i];
+        }
+
+        List<string> LinesOf(int i)
+        {
+            List<string> lines;
+            if (cache.TryGetValue(i, out lines)) return lines;
+            if (cache.Count >= CacheSize) cache.Clear();
+            lines = format(series[i]);
+            cache[i] = lines;
+            return lines;
+        }
+
+        /// <summary>The text of a line (for searching and copying).</summary>
+        public string TextAt(int line)
+        {
+            int i = SeriesAt(line);
+            List<string> lines = LinesOf(i);
+            int k = line - starts[i];
+            return k >= 0 && k < lines.Count ? lines[k] : "";
+        }
+
+        public ValuesLine LineAt(int line)
+        {
+            int i = SeriesAt(line);
+            int k = line - starts[i];
+            int last = starts[i + 1] - starts[i] - 1;  // the empty line
+            string text = TextAt(line);
+            if (k <= 1)  // the name line and the rule under it
+                return new ValuesLine(this, line, text, "", CompareColors.DataBlue, width);
+            if (k < last && text.EndsWith(ValuesLayout.Mark, StringComparison.Ordinal))
+                return new ValuesLine(this, line, text.Substring(0, text.Length - ValuesLayout.Mark.Length), ValuesLayout.Mark,
+                                      Brushes.Black, width);
+            return new ValuesLine(this, line, text, "", Brushes.Black, width);
+        }
+
+        // ---- IList (read-only)
+
+        public object this[int index]
+        {
+            get { return LineAt(index); }
+            set { throw new NotSupportedException(); }
+        }
+
+        public bool IsReadOnly => true;
+        public bool IsFixedSize => true;
+        public object SyncRoot => this;
+        public bool IsSynchronized => false;
+
+        public int IndexOf(object value)
+        {
+            var line = value as ValuesLine;
+            return line != null && ReferenceEquals(line.Owner, this) && line.Index < Count ? line.Index : -1;
+        }
+
+        public bool Contains(object value)
+        {
+            return IndexOf(value) >= 0;
+        }
+
+        public void CopyTo(Array array, int index)
+        {
+            for (int i = 0; i < Count; i++) array.SetValue(LineAt(i), index + i);
+        }
+
+        public IEnumerator GetEnumerator()
+        {
+            for (int i = 0; i < Count; i++) yield return LineAt(i);
+        }
+
+        public int Add(object value) { throw new NotSupportedException(); }
+        public void Clear() { throw new NotSupportedException(); }
+        public void Insert(int index, object value) { throw new NotSupportedException(); }
+        public void Remove(object value) { throw new NotSupportedException(); }
+        public void RemoveAt(int index) { throw new NotSupportedException(); }
+    }
+
     /// <summary>
     /// Bar chart per period: the number of series found by the current check (series that differ, with missing
     /// values, or with zeroes), in red; or (dataBars) the number of series with data, in dark blue. Only the periods first..last of the axis are shown (the period filter; the whole
@@ -5107,10 +5452,10 @@ namespace Gekko
         public event Action<int, ModifierKeys> BarClicked;
         public event Action<int> BarDoubleClicked;
 
-        static readonly Brush DevBrush = BankColors.FromRgb(0xB8, 0x45, 0x3C);
-        static readonly Brush DevHoverBrush = BankColors.FromRgb(0x7A, 0x22, 0x1C);
-        static readonly Brush DataBrush = BankColors.FromRgb(0x1F, 0x4E, 0x79);
-        static readonly Brush DataHoverBrush = BankColors.FromRgb(0x10, 0x2C, 0x48);
+        static readonly Brush DevBrush = CompareColors.FoundRed;
+        static readonly Brush DevHoverBrush = CompareColors.FoundRedHover;
+        static readonly Brush DataBrush = CompareColors.DataBlue;
+        static readonly Brush DataHoverBrush = CompareColors.DataBlueHover;
         static readonly Brush AxisBrush = BankColors.FromRgb(0x88, 0x88, 0x88);
         static readonly Brush GridBrush = BankColors.FromRgb(0xE6, 0xE6, 0xE6);
         static readonly Brush TextBrush = BankColors.FromRgb(0x44, 0x44, 0x44);

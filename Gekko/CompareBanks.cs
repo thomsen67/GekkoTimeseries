@@ -1239,6 +1239,21 @@ namespace Gekko
         }
 
         /// <summary>
+        /// The number of period lines FormatComparison writes for the series in lo..hi (onlyFound: only the periods
+        /// found by the check), without formatting anything. The Values tab uses it to know where each series starts.
+        /// </summary>
+        public static int CountShownPeriods(SeriesComparison c, int lo, int hi, CheckKind check, int slotMask, bool onlyFound)
+        {
+            int first = Math.Max(lo, 0), last = Math.Min(hi, c.Deviates.Length - 1);
+            if (last < first) return 0;
+            if (!onlyFound) return last - first + 1;
+            int n = 0;
+            for (int k = first; k <= last; k++)
+                if (c.FoundAt(check, k, slotMask)) n++;
+            return n;
+        }
+
+        /// <summary>
         /// The largest deviation of a series over the offsets lo..hi, for sorting: its first two datafiles ((1) compared
         /// to (2); with 3 datafiles, the third is left out), measured as 'by' says: absolute, relative % (CheckSettings.
         /// Measure) or robust % (CheckSettings.RobustMeasure). Per period the size of the deviation is taken, and the

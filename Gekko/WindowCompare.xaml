@@ -722,14 +722,16 @@
                         </Grid>
                     </TabItem>
 
-                    <!-- "Values" (Datafiles): all series of the Names list in one text; Previous/Next jump between them.
-                         "Details" (Folders): steps through the files in the Files list. -->
+                    <!-- "Values" (Datafiles): all series of the Names list, in a virtualizing list (ValuesList: only the lines
+                         on screen are made, see ValuesLineList); Previous/Next jump between them, Ctrl+F finds a line.
+                         "Details" (Folders), and messages: the text box DevText. -->
                     <TabItem Header="Values" Name="ValuesTab">
                         <Grid Margin="4">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="4"/>
                                 <RowDefinition Height="*"/>
+                                <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
                             <Grid Grid.Row="0">
                                 <Grid.ColumnDefinitions>
@@ -758,13 +760,53 @@
                                               VerticalAlignment="Center" ToolTip="Only the periods found by the current check"
                                               Checked="OnlyFound_Changed" Unchecked="OnlyFound_Changed"/>
                                     <Button Content="Copy" Style="{StaticResource RoundedSmallButtonStyle}" Margin="12,0,0,0"
-                                            Click="CopyValues_Click" ToolTip="Copy the text of this tab to the clipboard"/>
+                                            Click="CopyValues_Click"
+                                            ToolTip="Copy the whole text of this tab to the clipboard. To copy some lines: select them (click, Shift+click, Ctrl+click) and press Ctrl+C."/>
                                 </StackPanel>
                             </Grid>
                             <TextBox Grid.Row="2" Name="DevText" Style="{StaticResource MonoTextStyle}"
                                      TextWrapping="NoWrap" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
-                                     IsInactiveSelectionHighlightEnabled="True"
-                                     ScrollViewer.ScrollChanged="DevText_ScrollChanged" IsVisibleChanged="DevText_IsVisibleChanged"/>
+                                     IsInactiveSelectionHighlightEnabled="True"/>
+                            <!-- The Values lines. Virtualizing with recycled rows of one fixed height, scrolled by whole lines
+                                 (so the scroll offset is a line number). Whole lines are selected; Ctrl+C copies them. The name
+                                 and rule lines are blue, +++ red (ValuesLine). -->
+                            <ListBox Grid.Row="2" Name="ValuesList" Visibility="Collapsed" SelectionMode="Extended"
+                                     FontFamily="Courier New" FontSize="11" BorderBrush="#FFACACAC" Padding="2,2"
+                                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                                     VirtualizingPanel.ScrollUnit="Item" ScrollViewer.CanContentScroll="True"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                     ScrollViewer.ScrollChanged="ValuesList_ScrollChanged" IsVisibleChanged="ValuesList_IsVisibleChanged"
+                                     PreviewKeyDown="ValuesList_PreviewKeyDown">
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="Padding" Value="2,0"/>
+                                        <Setter Property="Height" Value="14"/>
+                                        <Setter Property="HorizontalContentAlignment" Value="Left"/>
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock MinWidth="{Binding Width}" Foreground="{Binding Brush}"><Run Text="{Binding Main, Mode=OneWay}"/><Run Text="{Binding Mark, Mode=OneWay}" Foreground="{Binding MarkBrush}"/></TextBlock>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <!-- Ctrl+F: find a line containing a text (Enter: next, Shift+Enter: previous, Esc: close) -->
+                            <StackPanel Grid.Row="3" Name="FindBar" Orientation="Horizontal" Margin="0,4,0,0" Visibility="Collapsed">
+                                <TextBlock Text="Find" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="#FF444444"/>
+                                <TextBox Name="FindBox" Width="240" Height="20" VerticalContentAlignment="Center"
+                                         PreviewKeyDown="FindBox_PreviewKeyDown"
+                                         ToolTip="A line containing this text (not case-sensitive). Enter: next, Shift+Enter: previous, Esc: close."/>
+                                <Button Content="&#x25BC; Next" Style="{StaticResource RoundedSmallButtonStyle}" Margin="6,0,0,0"
+                                        Click="FindNext_Click" ToolTip="The next line containing the text (Enter)"/>
+                                <Button Content="&#x25B2; Previous" Style="{StaticResource RoundedSmallButtonStyle}" Margin="6,0,0,0"
+                                        Click="FindPrevious_Click" ToolTip="The previous line containing the text (Shift+Enter)"/>
+                                <Button Style="{StaticResource FlatIconButtonStyle}" Margin="8,0,0,0" Click="FindClose_Click"
+                                        ToolTip="Close (Esc)">
+                                    <Path Data="M0,0 L8,8 M8,0 L0,8" Stroke="#FF666666" StrokeThickness="1.6"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                </Button>
+                                <TextBlock Name="FindResult" VerticalAlignment="Center" Margin="10,0,0,0" Foreground="#FF888888"/>
+                            </StackPanel>
                         </Grid>
                     </TabItem>
 
