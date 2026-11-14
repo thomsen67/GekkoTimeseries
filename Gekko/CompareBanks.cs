@@ -21,12 +21,40 @@ namespace Gekko
     public enum CheckKind { Differences, Missings, Zeroes }
 
     /// <summary>
+    /// The order of the series in the Names and Values tabs: by name (None), or by their largest deviation in the
+    /// period, measured absolutely (Abs), in % (Rel) or in robust % (Robust). See CompareEngine.MaxDeviation.
+    /// </summary>
+    public enum DeviationSort { None, Abs, Rel, Robust }
+
+    /// <summary>What a % difference is relative to (see CheckSettings.Denominator).</summary>
+    public enum DenominatorKind
+    {
+        /// <summary>The ordinary %: the value of the base series (2) in the period.</summary>
+        Level,
+
+        /// <summary>
+        /// Robust %: the value of the base series, but never less than its recent size (the mean of its absolute
+        /// values over the last RobustWindow periods).
+        /// </summary>
+        Robust
+    }
+
+    /// <summary>
     /// The thresholds of the checks.
     ///
-    /// Differences has two criteria, each with its own box: an absolute and a relative (%) threshold. Two values differ
-    /// when their difference exceeds the threshold of each criterion that is on: with both on, it must exceed both
-    /// (so e.g. absolute 0.0001 ignores tiny differences that are large in percent, while relative still applies).
-    /// With neither on, any difference counts. A value against M always differs; M against M is equal.
+    /// Differences has three criteria, each with its own box: an absolute, a relative (%) and a robust (%) threshold.
+    /// Two values differ when their difference exceeds the threshold of each criterion that is on: with several on, it
+    /// must exceed all of them (so e.g. absolute 0.0001 ignores tiny differences that are large in percent, while
+    /// relative still applies). With none on, any difference counts. A value against M always differs; M against M is
+    /// equal.
+    ///
+    /// Robust (%) is the ordinary % with a floor under the denominator: the difference in percent of the base value, but
+    /// never of something smaller than the base series' recent size (Denominator). It does not blow up when the base
+    /// series dips to or crosses zero, and is the ordinary % everywhere else. It needs the series' recent values, so it
+    /// is used where the series are at hand (the Datafiles state: the comparison, sorting and the Values tab). The
+    /// Folders state's file summaries only know (absolute, relative) pairs and leave the robust criterion out. A series
+    /// that stays small for long is small: there the % is honest, and the absolute criterion decides whether the
+    /// difference matters (tick both).
     /// </summary>
     public sealed class CheckSettings
     {
@@ -37,6 +65,29 @@ namespace Gekko
         /// <summary>Differences, the relative criterion: on/off and its threshold in percent.</summary>
         public bool DiffRelOn { get; set; }
         public double DiffRelThreshold { get; set; }
+
+        /// <summary>Differences, the robust criterion: on/off and its threshold in percent (see Denominator).</summary>
+        public bool DiffRobustOn { get; set; }
+        public double DiffRobustThreshold { get; set; }
+
+        /// <summary>
+        /// Robust %: false (default): the recent size is that of the base series (2) only. True: of both series (their
+        /// absolute values pooled, i.e. averaged).
+        /// </summary>
+        public bool RobustFromBoth { get; set; }
+
+        /// <summary>
+        /// Robust %: the width of the window for the recent size, in periods: the period itself and the RobustWindow - 1
+        /// periods before it (trailing, so a period's denominator never changes when newer data is added). The same
+        /// number of periods for all frequencies (4: a year of quarters). Set the width here.
+        /// </summary>
+        public const int RobustWindow = 4;
+
+        /// <summary>
+        /// Robust %: a denominator below this counts as zero (see the special case in Denominator). Only used when the
+        /// special case is switched on there (deactivateEpsilon = false).
+        /// </summary>
+        public const double RobustEpsilon = 0.0001;
 
         /// <summary>Zeroes: a value counts as zero when its absolute value is at most this.</summary>
         public double ZeroThreshold { get; set; }
@@ -68,24 +119,137 @@ namespace Gekko
             if (double.IsNaN(rel)) rel = double.PositiveInfinity;
         }
 
-        /// <summary>Whether a difference (as Measure gives it) counts, by the criteria that are on (see the class).</summary>
-        public bool Exceeds(double abs, double rel)
+        /// <summary>
+        /// Whether a difference (as Measure and RobustMeasure give it) counts, by the criteria that are on (see the
+        /// class): it must exceed all of them. robust NaN: not known (the Folders summaries), the robust criterion is left out.
+        /// </summary>
+        public bool Exceeds(double abs, double rel, double robust = double.NaN)
         {
-            bool a = abs > DiffAbsThreshold;
-            bool r = rel > DiffRelThreshold;
-            if (DiffAbsOn && DiffRelOn) return a && r;
-            if (DiffAbsOn) return a;
-            if (DiffRelOn) return r;
-            return abs > 0 || rel > 0;  // no criterion: any difference
+            bool anyOn = false, all = true;
+            if (DiffAbsOn)
+            {
+                anyOn = true;
+                all &= abs > DiffAbsThreshold;
+            }
+            if (DiffRelOn)
+            {
+                anyOn = true;
+                all &= rel > DiffRelThreshold;
+            }
+            if (DiffRobustOn && !double.IsNaN(robust))
+            {
+                anyOn = true;
+                all &= robust > DiffRobustThreshold;
+            }
+            return anyOn ? all : abs > 0 || rel > 0;  // no criterion: any difference
         }
 
-        /// <summary>Equal for the Differences check: the difference does not count (see the class).</summary>
+        /// <summary>Equal for the Differences check, single values (no robust criterion): the difference does not count.</summary>
         public bool AreEqual(double x1, double x0)
         {
             double abs, rel;
             Measure(x1, x0, out abs, out rel);
             if (abs == 0 && rel == 0) return true;
             return !Exceeds(abs, rel);
+        }
+
+        /// <summary>
+        /// Equal for the Differences check at offset k, x1 compared to x2 (the base), as series on the comparison axis
+        /// (M = NaN): all three criteria (see the class).
+        /// </summary>
+        public bool AreEqual(double[] x1, double[] x2, int k)
+        {
+            double abs, rel;
+            Measure(x1[k], x2[k], out abs, out rel);
+            if (abs == 0 && rel == 0) return true;
+            double robust = DiffRobustOn ? RobustMeasure(x1, x2, k) : double.NaN;
+            return !Exceeds(abs, rel, robust);
+        }
+
+        /// <summary>
+        /// The denominator of a % difference at offset k, for x1 compared to x2 (the base). x1 and x2 are the values on
+        /// the comparison axis (M = NaN), so a period's predecessors are the preceding array elements.
+        ///
+        ///   Level: x2[k]. (x1 - x2) / x2 * 100 is then the ordinary %: the ordinary way is the special case.
+        ///   Robust: max(|x2[k]|, mean of |x2[t]| for t = k-window+1 .. k), i.e. the base value, but never less than
+        ///          the series' recent size. Where the series is at its usual size or above, this is |x2[k]| and the
+        ///          ordinary %; where it dips to or crosses zero, the recent size takes over. The window is trailing and
+        ///          counts periods (the same for all frequencies). M values, and periods before the start of the axis,
+        ///          are skipped: the mean is over the values that exist.
+        ///          x1 null: from x2 only. x1 given: from both series, their absolute values pooled (current value and
+        ///          window alike), an average of the two.
+        ///
+        /// SPECIAL CASE (marked below, switched OFF by default with deactivateEpsilon = true): when the result is
+        /// below RobustEpsilon, the Level denominator x2[k] is returned (the robust % is then the ordinary %).
+        /// Switched off, the denominator is returned as it is: it is only 0 when the series is 0 (or M) throughout the
+        /// window, and a difference then divides by 0 (an infinite robust %, which always counts as a difference).
+        /// </summary>
+        public static double Denominator(DenominatorKind kind, double[] x2, int k, double[] x1 = null, int window = RobustWindow)
+        {
+            if (kind == DenominatorKind.Level) return x2[k];
+
+            double[][] both = x1 == null ? new[] { x2 } : new[] { x2, x1 };
+            double nowSum = 0, sum = 0;
+            int nowCount = 0, count = 0;
+            foreach (double[] x in both)
+            {
+                if (IsUsable(x[k]))
+                {
+                    nowSum += Math.Abs(x[k]);
+                    nowCount++;
+                }
+                for (int t = Math.Max(0, k - window + 1); t <= k; t++)  // trailing: the period and the ones before it
+                {
+                    if (!IsUsable(x[t])) continue;  // M
+                    sum += Math.Abs(x[t]);
+                    count++;
+                }
+            }
+            double now = nowCount == 0 ? 0 : nowSum / nowCount;    // |x2[k]| (both: the mean of |x1[k]| and |x2[k]|)
+            double recent = count == 0 ? 0 : sum / count;          // the recent size
+            double denominator = Math.Max(now, recent);
+
+            // ======== SPECIAL CASE: nothing to measure against ========
+            // Below RobustEpsilon (zero, or M, throughout the window): fall back to the ordinary % (Level).
+            // Switched off for now: set to false to use it. Off, a 0 denominator gives division by 0.
+            bool deactivateEpsilon = true;
+            if (!deactivateEpsilon && denominator < RobustEpsilon) return x2[k];
+            // ==========================================================
+
+            return denominator;
+        }
+
+        static bool IsUsable(double v)
+        {
+            return !double.IsNaN(v) && !double.IsInfinity(v);
+        }
+
+        /// <summary>
+        /// The robust % at offset k, x1 compared to x2, with sign (for the Values tab): (x1 - x2) / Denominator * 100,
+        /// with the same sign convention as the ordinary % (% DIFF): relative to a negative base (x2 &lt; 0) the sign
+        /// flips, so the two columns always have the same sign. NaN when one of them is M. Infinite when the
+        /// denominator is 0 (x2 is 0 throughout the window).
+        /// </summary>
+        public double RobustPct(double[] x1, double[] x2, int k)
+        {
+            double a = x1[k], b = x2[k];
+            if (double.IsNaN(a) || double.IsNaN(b)) return double.NaN;
+            if (a == b) return 0;
+            double denominator = Denominator(DenominatorKind.Robust, x2, k, RobustFromBoth ? x1 : null);
+            double pct = (a - b) / denominator * 100;
+            // The denominator is positive (made from absolute values), except in Denominator's special case (where it
+            // is x2 itself and the sign is already that of the ordinary %).
+            if (denominator > 0 && b < 0) pct = -pct;  // same sign as % DIFF: relative to a negative base, the sign flips
+            return pct;
+        }
+
+        /// <summary>The robust % as a size, as Measure does it: M against M 0; M against a number, or not computable, +infinity.</summary>
+        public double RobustMeasure(double[] x1, double[] x2, int k)
+        {
+            bool m1 = double.IsNaN(x1[k]), m2 = double.IsNaN(x2[k]);
+            if (m1 && m2) return 0;
+            double robust = Math.Abs(RobustPct(x1, x2, k));
+            return double.IsNaN(robust) ? double.PositiveInfinity : robust;
         }
 
         public bool IsZero(double v)
@@ -390,6 +554,14 @@ namespace Gekko
             return kind == CheckKind.Zeroes ? Zero : Missing;
         }
 
+        /// <summary>The values of the series in bank Slots[index] on the whole axis (for the robust %, which needs the neighbours).</summary>
+        public double[] ValuesOnAxis(int index)
+        {
+            var values = new double[Deviates.Length];
+            for (int k = 0; k < values.Length; k++) values[k] = Value(index, k);
+            return values;
+        }
+
         /// <summary>The value of the series in bank Slots[index] at offset k, M (NaN) outside its stored range.</summary>
         public double Value(int index, int k)
         {
@@ -616,6 +788,9 @@ namespace Gekko
         /// <summary>% DIFF (two banks).</summary>
         public static readonly Column Pct = new Column(10, 2);
 
+        /// <summary>% ROBUST (two banks, when the robust criterion is on).</summary>
+        public static readonly Column Robust = new Column(10, 2);
+
         /// <summary>The mark of a period found by the check, and the spaces between the last column and it.</summary>
         public const string Mark = "+++";
         public static int MarkGap = 9;
@@ -804,28 +979,35 @@ namespace Gekko
                 c.Zero[i] = new bool[length];
             }
 
-            var values = new double[slots.Length];
+            // All values first: the robust % needs the neighbours of a period.
+            var data = new double[slots.Length][];
+            for (int i = 0; i < slots.Length; i++) data[i] = new double[length];
             for (int k = 0; k < length; k++)
             {
                 GekkoTime t = axis.At(k);
                 for (int i = 0; i < slots.Length; i++)
                 {
-                    values[i] = series[i].GetDataSimple(t);  // NaN outside the series' stored range
-                    c.Missing[i][k] = double.IsNaN(values[i]);
-                    c.Zero[i][k] = settings.IsZero(values[i]);
+                    double v = series[i].GetDataSimple(t);  // NaN outside the series' stored range
+                    data[i][k] = v;
+                    c.Missing[i][k] = double.IsNaN(v);
+                    c.Zero[i][k] = settings.IsZero(v);
                 }
-                if (slots.Length >= 2) c.Deviates[k] = !AllEqual(values, settings);
             }
+            if (slots.Length >= 2)
+                for (int k = 0; k < length; k++) c.Deviates[k] = !AllEqual(data, k, settings);
             c.BuildPrefixSums();
             return c;
         }
 
-        /// <summary>For 2 banks: equal. For 3 banks: all three pairwise equal.</summary>
-        public static bool AllEqual(double[] values, CheckSettings settings)
+        /// <summary>
+        /// At offset k, data[i] being bank i's values on the axis. For 2 banks: equal. For 3 banks: all three pairwise
+        /// equal. Each pair is the lower bank compared to the higher one ((1) to (2)), as in the Values tab.
+        /// </summary>
+        public static bool AllEqual(double[][] data, int k, CheckSettings settings)
         {
-            for (int i = 0; i < values.Length; i++)
-                for (int j = i + 1; j < values.Length; j++)
-                    if (!settings.AreEqual(values[i], values[j])) return false;
+            for (int i = 0; i < data.Length; i++)
+                for (int j = i + 1; j < data.Length; j++)
+                    if (!settings.AreEqual(data[i], data[j], k)) return false;
             return true;
         }
 
@@ -984,16 +1166,20 @@ namespace Gekko
         ///     2003         6.0000         5.0000               1.0000       20.00         +++
         ///
         /// A column per bank of the series ((1), (2), (3): the bank numbers); with two banks also ABS DIFF and % DIFF
-        /// ((1) compared to (2), as CheckSettings.Measure does it). Periods found by the check end with ValuesLayout.Mark.
+        /// ((1) compared to (2), as CheckSettings.Measure does it), and % ROBUST when the robust criterion is on in settings
+        /// (CheckSettings.RobustPct). Periods found by the check end with ValuesLayout.Mark.
         /// onlyFound: only those periods. displayName (may be null: c.Name) heads the first column, which is
         /// firstColumnWidth wide (ValuesLayout.FirstColumnWidth) so that all series of the text line up.
         /// </summary>
         public static DeviationListing FormatComparison(SeriesComparison c, int lo, int hi, CheckKind check, int slotMask,
-                                                        bool onlyFound, string displayName, int firstColumnWidth)
+                                                        bool onlyFound, string displayName, int firstColumnWidth,
+                                                        CheckSettings settings = null)
         {
             var listing = new DeviationListing();
             int n = c.Series.Length;
             bool pair = n == 2;
+            bool robust = pair && settings != null && settings.DiffRobustOn;
+            double[] x1 = robust ? c.ValuesOnAxis(0) : null, x2 = robust ? c.ValuesOnAxis(1) : null;
             int first = Math.Max(firstColumnWidth, (displayName ?? c.Name).Length + ValuesLayout.NamePad);
 
             // The header and the rule under it (as long as the columns, without the mark).
@@ -1004,7 +1190,8 @@ namespace Gekko
             if (pair)
             {
                 ValuesLayout.Append(sb, "ABS DIFF", ValuesLayout.Abs, false);
-                ValuesLayout.Append(sb, "% DIFF", ValuesLayout.Pct, true);
+                ValuesLayout.Append(sb, "% DIFF", ValuesLayout.Pct, !robust);
+                if (robust) ValuesLayout.Append(sb, "% ROBUST", ValuesLayout.Robust, true);
             }
             string header = sb.ToString();
             listing.Lines.Add(header);
@@ -1029,7 +1216,9 @@ namespace Gekko
                     double varDelta, varPch;
                     Program.CompareTwoValues(out varDelta, out varPch, false, values[0], values[1]);
                     ValuesLayout.Append(sb, G.levelFormatOld(varDelta, ValuesLayout.Abs.Width), ValuesLayout.Abs, false);
-                    ValuesLayout.Append(sb, G.pchFormatOld(varPch, ValuesLayout.Pct.Width), ValuesLayout.Pct, true);
+                    ValuesLayout.Append(sb, G.pchFormatOld(varPch, ValuesLayout.Pct.Width), ValuesLayout.Pct, !robust);
+                    if (robust)
+                        ValuesLayout.Append(sb, G.pchFormatOld(settings.RobustPct(x1, x2, k), ValuesLayout.Robust.Width), ValuesLayout.Robust, true);
                 }
                 if (found) sb.Append(' ', ValuesLayout.MarkGap).Append(ValuesLayout.Mark);
                 listing.LineOfPeriod[k] = listing.Lines.Count;
@@ -1039,23 +1228,30 @@ namespace Gekko
         }
 
         /// <summary>
-        /// The largest deviation of a series in two banks over the offsets lo..hi, (1) compared to (2), for sorting:
-        /// the % difference when the relative criterion is on, else the absolute difference (CheckSettings.Measure).
-        /// Only periods that count as differences (Deviates, by the current thresholds) are looked at, so differences
-        /// that the thresholds ignore do not move a series up. 0 when there are none; -1 for a series that is not in
-        /// exactly two banks (nothing to compare: sorted last).
+        /// The largest deviation of a series over the offsets lo..hi, for sorting: its first two banks ((1) compared to
+        /// (2); with 3 banks, the third is left out), measured as 'by' says: absolute, relative % (CheckSettings.Measure)
+        /// or robust % (CheckSettings.RobustMeasure). Only periods that count as differences (Deviates, by the current
+        /// thresholds) are looked at, so differences that the thresholds ignore do not move a series up. 0 when there
+        /// are none; -1 for a series in one bank only (nothing to compare: sorted last).
         /// </summary>
-        public static double MaxDeviation(SeriesComparison c, int lo, int hi, CheckSettings settings)
+        public static double MaxDeviation(SeriesComparison c, int lo, int hi, CheckSettings settings, DeviationSort by)
         {
-            if (c.Series.Length != 2) return -1;
+            if (c.Series.Length < 2) return -1;
             double max = 0;
+            bool robust = by == DeviationSort.Robust;
+            double[] x1 = robust ? c.ValuesOnAxis(0) : null, x2 = robust ? c.ValuesOnAxis(1) : null;
             int last = Math.Min(hi, c.Deviates.Length - 1);
             for (int k = Math.Max(lo, 0); k <= last; k++)
             {
                 if (!c.Deviates[k]) continue;
-                double abs, rel;
-                CheckSettings.Measure(c.Value(0, k), c.Value(1, k), out abs, out rel);
-                double d = settings.DiffRelOn ? rel : abs;
+                double d;
+                if (robust) d = settings.RobustMeasure(x1, x2, k);
+                else
+                {
+                    double abs, rel;
+                    CheckSettings.Measure(c.Value(0, k), c.Value(1, k), out abs, out rel);
+                    d = by == DeviationSort.Rel ? rel : abs;
+                }
                 if (d > max) max = d;
                 if (double.IsPositiveInfinity(max)) break;
             }
@@ -1063,12 +1259,14 @@ namespace Gekko
         }
 
         /// <summary>
-        /// The series sorted by MaxDeviation in lo..hi, largest first. The sort is stable, so equal deviations keep
-        /// their order (by name).
+        /// The series sorted by MaxDeviation in lo..hi, largest first ('by': how a deviation is measured; None: the
+        /// series as they are, by name). The sort is stable, so equal deviations keep their order (by name).
         /// </summary>
-        public static List<SeriesComparison> SortByMaxDeviation(IEnumerable<SeriesComparison> series, int lo, int hi, CheckSettings settings)
+        public static List<SeriesComparison> SortByMaxDeviation(IEnumerable<SeriesComparison> series, int lo, int hi,
+                                                                CheckSettings settings, DeviationSort by)
         {
-            return series.Select(c => new { c, d = MaxDeviation(c, lo, hi, settings) })
+            if (by == DeviationSort.None) return series.ToList();
+            return series.Select(c => new { c, d = MaxDeviation(c, lo, hi, settings, by) })
                          .OrderByDescending(x => x.d)
                          .Select(x => x.c)
                          .ToList();

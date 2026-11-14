@@ -253,9 +253,13 @@
                 <TextBlock Name="StateInfoText" Visibility="Collapsed" VerticalAlignment="Center"
                            Foreground="#FF1F4E79" TextTrimming="CharacterEllipsis"/>
             </DockPanel>
-            <!-- [Resume]: the databanks or folders (for the state shown) from when the window was last closed; enabled
+            <!-- [Refresh]: reads the databanks again from their files (RefreshButton_Click).
+                 [Resume]: the databanks or folders (for the state shown) from when the window was last closed; enabled
                  while the list is empty (tooltip set in code, UpdateResumeButton). [Reset]: the window as if just opened. -->
             <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                <Button Name="RefreshButton" Content="Refresh" Style="{StaticResource RoundedSmallButtonStyle}"
+                        Height="20" Margin="0,0,6,0" Click="RefreshButton_Click"
+                        ToolTip="Read all databanks again from their files (Folders: compare the folders again), keeping the selection, period and filters"/>
                 <Button Name="ResumeButton" Content="Resume" Style="{StaticResource RoundedSmallButtonStyle}"
                         Height="20" Click="ResumeButton_Click" IsEnabled="False"/>
                 <Button Name="ResetButton" Content="Reset" Style="{StaticResource RoundedSmallButtonStyle}"
@@ -490,12 +494,28 @@
                                     ToolTip="Remove the period filter: all periods"/>
                         </Grid>
 
-                        <!-- Datafiles, two banks: the Names and Values tabs sorted by each series' largest deviation -->
-                        <TextBlock Grid.Row="2" Text="Sort" Style="{StaticResource PanelLabelStyle}" Margin="0,0,8,10"/>
-                        <CheckBox Grid.Row="2" Grid.Column="1" Name="SortByDeviationCheck" Content="largest deviation first (2 banks)"
-                                  VerticalAlignment="Center" Margin="0,0,0,10"
-                                  Checked="SortByDeviation_Changed" Unchecked="SortByDeviation_Changed"
-                                  ToolTip="Two banks: list the series in the Names and Values tabs by their largest deviation in the period, largest first: in % when 'Relative (%)' is ticked in Differences, else absolute; only differences that count by the thresholds. Unticked: by name."/>
+                        <!-- Datafiles, two or more banks: the order of the Names and Values tabs. None: by name. Otherwise by
+                             each series' largest deviation in the period, largest first, measured as chosen (SortChoice).
+                             The hint under the buttons shows with 3 banks: then the first two banks of each series are used. -->
+                        <TextBlock Grid.Row="2" Text="Sort" Style="{StaticResource PanelLabelStyle}" Margin="0,0,8,10" VerticalAlignment="Top"/>
+                        <StackPanel Grid.Row="2" Grid.Column="1" Name="SortPanel" Margin="0,0,0,10">
+                            <StackPanel Orientation="Horizontal">
+                                <RadioButton Name="SortNoneRadio" GroupName="SortChoice" Content="None" IsChecked="True" Margin="0,0,10,0"
+                                             Checked="SortRadio_Checked"
+                                             ToolTip="Sort the series by name"/>
+                                <RadioButton Name="SortAbsRadio" GroupName="SortChoice" Content="Abs" Margin="0,0,10,0"
+                                             Checked="SortRadio_Checked"
+                                             ToolTip="Sort by the largest absolute difference in the period, largest first (only differences that count by the thresholds)"/>
+                                <RadioButton Name="SortRelRadio" GroupName="SortChoice" Content="Rel. %" Margin="0,0,10,0"
+                                             Checked="SortRadio_Checked"
+                                             ToolTip="Sort by the largest relative difference in percent (% DIFF) in the period, largest first (only differences that count by the thresholds)"/>
+                                <RadioButton Name="SortRobustRadio" GroupName="SortChoice" Content="Rob. %"
+                                             Checked="SortRadio_Checked"
+                                             ToolTip="Sort by the largest robust percent difference (% ROBUST: like Rel. %, but it does not blow up near zero) in the period, largest first (only differences that count by the thresholds)"/>
+                            </StackPanel>
+                            <TextBlock Name="SortHint" Style="{StaticResource HintStyle}" Margin="0,3,0,0" Visibility="Collapsed"
+                                       Text="With 3 banks: sorted by the first two banks of each series."/>
+                        </StackPanel>
 
                         <TextBlock Grid.Row="3" Text="Filter" Style="{StaticResource PanelLabelStyle}"/>
                         <!-- The filter box and the Regex box share the same tooltip (set in code, UpdateFilterHint) -->
@@ -542,8 +562,8 @@
                             <TabItem Header="Differences" Name="DifferencesCheckTab" Style="{StaticResource CheckTabStyle}"
                                      ToolTip="Find series whose values differ between the banks">
                                 <StackPanel Margin="4,5,4,4">
-                                    <!-- Two criteria, each with its own threshold. With both ticked, a difference must exceed
-                                         both (CheckSettings.Exceeds). The box of an unticked criterion is greyed out. -->
+                                    <!-- Three criteria, each with its own threshold. With several ticked, a difference must exceed
+                                         all of them (CheckSettings.Exceeds). The box of an unticked criterion is greyed out. -->
                                     <StackPanel Name="DiffThresholdPanel">
                                         <Grid>
                                             <Grid.ColumnDefinitions>
@@ -551,6 +571,7 @@
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
                                             <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto"/>
                                                 <RowDefinition Height="Auto"/>
                                                 <RowDefinition Height="Auto"/>
                                             </Grid.RowDefinitions>
@@ -570,9 +591,19 @@
                                                      VerticalContentAlignment="Center" Margin="0,5,0,0" TextChanged="EditBox_TextChanged" PreviewKeyDown="EditBox_PreviewKeyDown" LostKeyboardFocus="EditBox_LostKeyboardFocus"
                                                      IsEnabled="{Binding IsChecked, ElementName=DiffRelCheck}"
                                                      ToolTip="Relative threshold in percent, e.g. 0.1 (0: any difference)"/>
+                                            <!-- Robust (%): the ordinary % with a floor under the denominator, the base series' recent size
+                                                 (CheckSettings.Denominator), so it does not blow up near zero. Datafiles only. -->
+                                            <CheckBox Grid.Row="2" Grid.Column="0" Name="DiffRobustCheck" Content="Robust (%)"
+                                                      VerticalAlignment="Center" Margin="0,5,10,0"
+                                                      Checked="ThresholdCheck_Changed" Unchecked="ThresholdCheck_Changed"
+                                                      ToolTip="Count a difference only when it is more than this threshold in percent, like Relative (%), but measured against the larger of bank (2)'s value and its recent size: the mean of its absolute values over the last few periods (the period included; CheckSettings.RobustWindow, 4 by default). It is the ordinary % except where the series dips to or crosses zero, where the ordinary % blows up. Tick Absolute too to ignore tiny differences on series that stay small. Also shown as % ROBUST in the Values tab. Datafiles only (not used for the folder summaries)."/>
+                                            <TextBox Grid.Row="2" Grid.Column="1" Name="DiffRobustThresholdBox" Width="70" Height="20" Text="0"
+                                                     VerticalContentAlignment="Center" Margin="0,5,0,0" TextChanged="EditBox_TextChanged" PreviewKeyDown="EditBox_PreviewKeyDown" LostKeyboardFocus="EditBox_LostKeyboardFocus"
+                                                     IsEnabled="{Binding IsChecked, ElementName=DiffRobustCheck}"
+                                                     ToolTip="Robust threshold in percent, e.g. 0.1 (0: any difference)"/>
                                         </Grid>
                                         <TextBlock Style="{StaticResource HintStyle}" Margin="0,5,0,0"
-                                                   Text="A difference counts when it exceeds the ticked threshold; with both ticked, it must exceed both. A value against M differs; M against M is equal."/>
+                                                   Text="A difference counts when it exceeds the ticked threshold; with several ticked, it must exceed all of them. A value against M differs; M against M is equal."/>
                                     </StackPanel>
                                     <TextBlock Style="{StaticResource HintStyle}" Margin="0,4,0,0"
                                                Text="Folders: a file differs when, in some frequency, its copies do not have the same series, or a series differs in the period."/>

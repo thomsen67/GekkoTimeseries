@@ -936,6 +936,58 @@ namespace Gekko
         }
 
         /// <summary>
+        /// [Refresh]: reads all databanks again from their files, in the same order, so changes made on disk since they
+        /// were loaded show up. Hidden banks, the focus, the selection, the period and the filters stay as they are. A
+        /// bank that cannot be read now keeps its old contents (said in the status line).
+        /// Folders state: the folders are compared again (data files changed since are read again; unchanged ones come
+        /// from the cache), and the data files opened from them in the Datafiles state are read again too.
+        /// </summary>
+        void RefreshButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (!ready || busy) return;
+            if (bankItems.Count == 0 && folderItems.Count == 0)
+            {
+                SetStatus("Nothing to refresh: no databanks or folders are loaded.");
+                return;
+            }
+            using (ShowBusy())
+            {
+                var failed = new List<string>();
+                int reread = 0;
+                for (int i = 0; i < bankItems.Count; i++)
+                {
+                    string path = bankItems[i].Bank?.FilePath;
+                    if (string.IsNullOrEmpty(path)) continue;
+                    try
+                    {
+                        bankItems[i] = new BankItem(LoadBank(path));
+                        reread++;
+                    }
+                    catch (Exception ex)
+                    {
+                        failed.Add(System.IO.Path.GetFileName(path) + " (" + ex.Message + ")");
+                    }
+                }
+
+                string what;
+                if (state == CompareState.Folders)
+                {
+                    if (reread > 0) MarkDirty(CompareState.Datafiles, DirtyList);
+                    Recompute();  // compares the folders again
+                    what = "Comparing the folders again"
+                           + (reread > 0 ? "; " + reread + (reread == 1 ? " opened data file" : " opened data files") + " read again." : ".");
+                }
+                else
+                {
+                    if (reread > 0) BanksChanged(keepScope: true);
+                    what = reread == 1 ? "1 databank read again." : reread + " databanks read again.";
+                }
+                if (failed.Count > 0) what += " Could not read (old contents kept): " + string.Join(", ", failed) + ".";
+                SetStatus(what);
+            }
+        }
+
+        /// <summary>
         /// [Resume] is enabled while the list of the current state is empty and something was saved for it (and, in the
         /// Datafiles state, no folders are selected). The tooltip says what it loads.
         /// </summary>
@@ -1085,8 +1137,11 @@ namespace Gekko
 
         // ---------------------------------------------------------------- recomputation
 
-        /// <summary>Call when the list of the current state changes (added, removed, reordered) or the compare mode changes.</summary>
-        void BanksChanged()
+        /// <summary>
+        /// Call when the list of the current state changes (added, removed, reordered) or the compare mode changes.
+        /// keepScope: the same banks, read again (Refresh): hidden banks and the focus stay as they are.
+        /// </summary>
+        void BanksChanged(bool keepScope = false)
         {
             if (!ready) return;
             UpdateDropAndList();
@@ -1107,9 +1162,12 @@ namespace Gekko
                     banks[i].Position = i + 1;
                     banks[i].InComparison = i < n;
                 }
-                for (int s = 0; s < active.Length; s++) active[s] = true;
-                focusSlot = -1;
-                activeBeforeFocus = null;
+                if (!keepScope)
+                {
+                    for (int s = 0; s < active.Length; s++) active[s] = true;
+                    focusSlot = -1;
+                    activeBeforeFocus = null;
+                }
                 if (state == CompareState.Datafiles)
                 {
                     RefreshFrequencies();
@@ -1781,14 +1839,15 @@ namespace Gekko
         }
 
         /// <summary>
-        /// Reads the thresholds and the Absolute/Relative boxes of the Differences check into the settings. Returns
+        /// Reads the thresholds and the Absolute/Relative/Robust boxes of the Differences check into the settings. Returns
         /// false (and marks the box) if a threshold is not valid.
         /// </summary>
         bool ReadThresholds()
         {
-            double abs, rel, zero;
+            double abs, rel, robust, zero;
             bool ok = ReadThreshold(DiffAbsThresholdBox, out abs);
             ok &= ReadThreshold(DiffRelThresholdBox, out rel);
+            ok &= ReadThreshold(DiffRobustThresholdBox, out robust);
             ok &= ReadThreshold(ZeroThresholdBox, out zero);
             if (!ok)
             {
@@ -1797,11 +1856,14 @@ namespace Gekko
             }
             settings.DiffAbsThreshold = abs;
             settings.DiffRelThreshold = rel;
+            settings.DiffRobustThreshold = robust;
             settings.ZeroThreshold = zero;
             settings.DiffAbsOn = DiffAbsCheck.IsChecked == true;
             settings.DiffRelOn = DiffRelCheck.IsChecked == true;
+            settings.DiffRobustOn = DiffRobustCheck.IsChecked == true;
             appliedAbsText = DiffAbsThresholdBox.Text;
             appliedRelText = DiffRelThresholdBox.Text;
+            appliedRobustText = DiffRobustThresholdBox.Text;
             appliedZeroText = ZeroThresholdBox.Text;
             foreach (TextBox box in ThresholdBoxes) UpdateEditLook(box);
             return true;
@@ -1811,12 +1873,20 @@ namespace Gekko
 
         // The filter and threshold boxes are applied with Enter (or when the box is left), not while typing: applying
         // can take a while (Datafiles compares the banks again). A box with typed, not yet applied text is pale yellow;
-        // Esc puts back the text in force. The Absolute/Relative and Regex boxes apply at once.
+        // Esc puts back the text in force. The Absolute/Relative/Robust and Regex boxes apply at once.
         static readonly Brush PendingBack = BankColors.FromRgb(0xFF, 0xF6, 0xD5);
-        string appliedAbsText = "0", appliedRelText = "0", appliedZeroText = "0";
+        string appliedAbsText = "0", appliedRelText = "0", appliedRobustText = "0", appliedZeroText = "0";
         string filterError;  // the applied filter is not valid (shown in red)
 
-        IEnumerable<TextBox> ThresholdBoxes => new[] { DiffAbsThresholdBox, DiffRelThresholdBox, ZeroThresholdBox };
+        IEnumerable<TextBox> ThresholdBoxes => new[] { DiffAbsThresholdBox, DiffRelThresholdBox, DiffRobustThresholdBox, ZeroThresholdBox };
+
+        /// <summary>Whether the Absolute/Relative/Robust boxes differ from the settings in force.</summary>
+        bool CriteriaChanged()
+        {
+            return (DiffAbsCheck.IsChecked == true) != settings.DiffAbsOn
+                   || (DiffRelCheck.IsChecked == true) != settings.DiffRelOn
+                   || (DiffRobustCheck.IsChecked == true) != settings.DiffRobustOn;
+        }
 
         /// <summary>The text in force for one of the boxes (what Esc goes back to).</summary>
         string AppliedText(TextBox box)
@@ -1824,6 +1894,7 @@ namespace Gekko
             if (ReferenceEquals(box, FilterBox)) return View.FilterText ?? "";
             if (ReferenceEquals(box, DiffAbsThresholdBox)) return appliedAbsText;
             if (ReferenceEquals(box, DiffRelThresholdBox)) return appliedRelText;
+            if (ReferenceEquals(box, DiffRobustThresholdBox)) return appliedRobustText;
             return appliedZeroText;
         }
 
@@ -1875,7 +1946,7 @@ namespace Gekko
             if (ready) ApplyEdits();
         }
 
-        /// <summary>The Absolute/Relative boxes of the Differences check apply at once.</summary>
+        /// <summary>The Absolute/Relative/Robust boxes of the Differences check apply at once.</summary>
         void ThresholdCheck_Changed(object sender, RoutedEventArgs e)
         {
             if (ready) ApplyEdits();
@@ -1892,8 +1963,7 @@ namespace Gekko
         {
             if (!ready || busy) return;
             bool filterChanged = IsPending(FilterBox);
-            bool checksChanged = (DiffAbsCheck.IsChecked == true) != settings.DiffAbsOn
-                                 || (DiffRelCheck.IsChecked == true) != settings.DiffRelOn;
+            bool checksChanged = CriteriaChanged();
             bool thresholdsChanged = checksChanged || ThresholdBoxes.Any(IsPending);
             if (!filterChanged && !thresholdsChanged) return;
             if (thresholdsChanged && !ReadThresholds())
@@ -1920,8 +1990,7 @@ namespace Gekko
                 View.FilterText = FilterBox.Text;
                 MarkDirty(state, DirtyRecompute);
             }
-            bool checksChanged = (DiffAbsCheck.IsChecked == true) != settings.DiffAbsOn
-                                 || (DiffRelCheck.IsChecked == true) != settings.DiffRelOn;
+            bool checksChanged = CriteriaChanged();
             if ((checksChanged || ThresholdBoxes.Any(IsPending)) && ReadThresholds())
                 MarkDirty(CompareState.Datafiles, DirtyRecompute);  // Folders only needs the refresh it gets anyway
         }
@@ -2214,7 +2283,7 @@ namespace Gekko
                 .Where(s => SeriesComparison.Passes(foundFilter, s.FoundIn(check, from, to, mask)))
                 .ToList();
             // The order of the Names and Values tabs: by name, or by the largest deviation in the period.
-            if (SortByDeviation) shown = CompareEngine.SortByMaxDeviation(shown, from, to, settings);
+            if (SortByDeviation) shown = CompareEngine.SortByMaxDeviation(shown, from, to, settings, SortChoice);
 
             ShowNames();
             ShowHistogram();
@@ -2635,14 +2704,22 @@ namespace Gekko
 
         // ---------------------------------------------------------------- names tab (Datafiles)
 
-        /// <summary>
-        /// The "Sort" box is ticked and two banks are compared (shown): the Names and Values tabs list the series by
-        /// their largest deviation in the period, largest first (CompareEngine.SortByMaxDeviation).
-        /// </summary>
-        bool SortByDeviation => SortByDeviationCheck.IsChecked == true && state == CompareState.Datafiles
-                                && current != null && current.ActiveCount == 2;
+        /// <summary>The Sort buttons: None (by name), Abs, Rel. % or Rob. %.</summary>
+        DeviationSort SortChoice =>
+            SortAbsRadio.IsChecked == true ? DeviationSort.Abs
+            : SortRelRadio.IsChecked == true ? DeviationSort.Rel
+            : SortRobustRadio.IsChecked == true ? DeviationSort.Robust
+            : DeviationSort.None;
 
-        void SortByDeviation_Changed(object sender, RoutedEventArgs e)
+        /// <summary>
+        /// A Sort button other than None is chosen and two or three banks are compared (shown): the Names and Values
+        /// tabs list the series by their largest deviation in the period, largest first (CompareEngine.SortByMaxDeviation).
+        /// With three banks, each series' first two banks are compared for this.
+        /// </summary>
+        bool SortByDeviation => SortChoice != DeviationSort.None && state == CompareState.Datafiles
+                                && current != null && current.ActiveCount >= 2;
+
+        void SortRadio_Checked(object sender, RoutedEventArgs e)
         {
             if (!ready) return;
             if (state == CompareState.Datafiles && current != null)
@@ -2650,11 +2727,15 @@ namespace Gekko
             UpdateSortCheck();
         }
 
-        /// <summary>The "Sort" box only does something in the Datafiles state, with two banks shown.</summary>
+        /// <summary>
+        /// The Sort buttons only do something in the Datafiles state, with two or more banks shown. With three, the
+        /// hint under them says that the first two banks of each series are used.
+        /// </summary>
         void UpdateSortCheck()
         {
-            bool usable = state == CompareState.Datafiles && current != null && current.ActiveCount == 2;
-            SortByDeviationCheck.IsEnabled = usable;
+            bool usable = state == CompareState.Datafiles && current != null && current.ActiveCount >= 2;
+            SortPanel.IsEnabled = usable;
+            SortHint.Visibility = usable && current.ActiveCount > 2 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         /// <summary>Whether found names/files are shown in dark red (the "Red names" box). Off: all black.</summary>
@@ -3315,7 +3396,7 @@ namespace Gekko
                 blockStarts.Add(line);
                 blockSeries.Add(c);
                 DeviationListing listing = CompareEngine.FormatComparison(c, from, to, check, selection.SlotMask, onlyFound,
-                                                                          CompareEngine.Freqpretty(c.Name), firstWidth);
+                                                                          CompareEngine.Freqpretty(c.Name), firstWidth, settings);
                 foreach (string l in listing.Lines)
                 {
                     sb.Append(l).Append("\r\n");
@@ -4386,8 +4467,16 @@ namespace Gekko
         const double TopMargin = 4, BottomMargin = 20;
         const double DefaultSideMargin = 200;
 
-        /// <summary>Bank and folder names in the boxes are shortened to this many characters (middle replaced by "...").</summary>
-        public const int MaxNameLength = 25;
+        /// <summary>
+        /// Bank and folder names in the boxes wrap at NameMaxWidth pixels onto at most MaxNameLines lines, preferably
+        /// after _ . - \ / (BreakableName), so e.g. "makrobk_2024.gbk" becomes "makrobk_" and "2024.gbk". A name
+        /// longer than MaxNameLength characters is first shortened (middle replaced by "..."), and if it still needs
+        /// more lines (wide letters), the last line ends with "...". The full name is in the box's tooltip.
+        /// Narrow, so that the boxes do not run into the circles.
+        /// </summary>
+        public const int MaxNameLength = 45;
+        const double NameMaxWidth = 95;
+        const int MaxNameLines = 3;
 
         /// <summary>Gap between the bottom (third) circle and its box, in radii (keeps the box clear of the top-right circle).</summary>
         const double BottomBoxGap = 0.3;
@@ -4466,6 +4555,23 @@ namespace Gekko
         /// At most maxLength characters: a longer name keeps its start and end, with "..." in the middle
         /// (e.g. "forecast_base_scen...ision_2025.gbk").
         /// </summary>
+        /// <summary>
+        /// The name with a line-break opportunity (a zero-width space) after each _ . - \ / in it, so a
+        /// wrapped name breaks between its parts rather than at a random letter. Display only (not for copying).
+        /// </summary>
+        static string BreakableName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return name;
+            var sb = new StringBuilder(name.Length + 8);
+            for (int i = 0; i < name.Length; i++)
+            {
+                char ch = name[i];
+                sb.Append(ch);
+                if ((ch == '_' || ch == '.' || ch == '-' || ch == '\\' || ch == '/') && i < name.Length - 1) sb.Append('\u200B');
+            }
+            return sb.ToString();
+        }
+
         public static string ShortName(string name, int maxLength = MaxNameLength)
         {
             if (name == null) return "";
@@ -4647,6 +4753,9 @@ namespace Gekko
         /// where the check has nothing to look at, e.g. differences in a one-bank area).
         /// Numbers are normal weight; in the selected area the number matching the found filter is bold.
         /// </summary>
+        /// <summary>Font size of the numbers in the circles (the window's default is 12).</summary>
+        const double AreaNumberFontSize = 11;
+
         FrameworkElement BuildAreaLabel(int mask)
         {
             bool selected = mask == selectedMask;
@@ -4657,6 +4766,7 @@ namespace Gekko
             var totalText = new TextBlock
             {
                 Text = counts.Total.ToString(CultureInfo.InvariantCulture),
+                FontSize = AreaNumberFontSize,
                 FontWeight = selected && foundFilter != FlagFilter.Yes ? FontWeights.Bold : FontWeights.Normal,
                 Foreground = NumberBrush,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -4671,6 +4781,7 @@ namespace Gekko
                 var foundText = new TextBlock
                 {
                     Text = "(" + counts.Found.ToString(CultureInfo.InvariantCulture) + ")",
+                    FontSize = AreaNumberFontSize,
                     FontWeight = selected && foundFilter == FlagFilter.Yes ? FontWeights.Bold : FontWeights.Normal,
                     Foreground = counts.Found > 0 ? DeviationBrush : MutedBrush,
                     HorizontalAlignment = HorizontalAlignment.Center,
@@ -4699,7 +4810,7 @@ namespace Gekko
 
         /// <summary>
         /// A box: on the left the number badge with the hide/show link under it; to the right, one under the other,
-        /// the name (at most MaxNameLength characters) and the model's info lines (e.g. "1990–2025" and
+        /// the name (wrapped onto at most MaxNameLines lines, see MaxNameLength) and the model's info lines (e.g. "1990–2025" and
         /// "260 series", or "812 data files").
         /// </summary>
         Border BuildBankTag(int s)
@@ -4729,12 +4840,19 @@ namespace Gekko
             };
 
             var lines = new StackPanel();
-            lines.Children.Add(new TextBlock
+            var nameText = new TextBlock
             {
-                Text = ShortName(model.SlotName(s)),
+                Text = BreakableName(ShortName(model.SlotName(s))),
                 FontWeight = FontWeights.SemiBold,
-                Foreground = on ? TotalBrush : MutedBrush
-            });
+                Foreground = on ? TotalBrush : MutedBrush,
+                TextWrapping = TextWrapping.Wrap,          // at the break points of BreakableName; a part too long for a line is broken too
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = NameMaxWidth,
+                LineStackingStrategy = LineStackingStrategy.BlockLineHeight
+            };
+            nameText.LineHeight = Math.Ceiling(nameText.FontSize * 1.3);
+            nameText.MaxHeight = nameText.LineHeight * MaxNameLines;  // more lines: cut, the last one ends with "..."
+            lines.Children.Add(nameText);
             string info = model.SlotInfo(s);
             if (!string.IsNullOrEmpty(info))
             {
