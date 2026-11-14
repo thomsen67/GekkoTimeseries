@@ -3462,7 +3462,7 @@ namespace Gekko
                 starts[i] = line;
                 blockStarts.Add(line);
                 blockSeries.Add(c);
-                line += 2 + CompareEngine.CountShownPeriods(c, from, to, checkNow, slotMask, onlyFound) + 1;
+                line += CompareEngine.CountLines(c, from, to, checkNow, slotMask, onlyFound) + 1;  // + the empty line
             }
             starts[navList.Count] = line;
 
@@ -3959,18 +3959,7 @@ namespace Gekko
         void OnlyFound_Changed(object sender, RoutedEventArgs e)
         {
             if (ready) ShowCurrentItem();
-        }
-
-        /// <summary>
-        /// Esc closes the window. This is the bubbling KeyDown, so Esc that something else uses first (closing a menu,
-        /// undoing typing in a period box, cancelling a splitter drag) does not close it.
-        /// </summary>
-        void Window_KeyDown(object sender, KeyEventArgs e)
-        {
-            if (e.Key != Key.Escape || Keyboard.Modifiers != ModifierKeys.None) return;
-            e.Handled = true;
-            Close();
-        }
+        }        
 
         /// <summary>
         /// Alt+1/2/3 focus on a bank/folder (again: show all). Ctrl+PgUp / Ctrl+PgDn jump between the series of the
@@ -4708,11 +4697,30 @@ namespace Gekko
             }
             return d as T;
         }
+
+        //private void Window_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        //{
+        //    if (e.Key == System.Windows.Input.Key.Escape)
+        //    {
+        //        this.Close();
+        //    }
+        //}
+
+        /// <summary>
+        /// Esc closes the window. This is the bubbling KeyDown, so Esc that something else uses first (closing a menu,
+        /// undoing typing in a period box, cancelling a splitter drag) does not close it.
+        /// </summary>
+        void Window_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key != Key.Escape || Keyboard.Modifiers != ModifierKeys.None) return;
+            e.Handled = true;
+            Close();
+        }
     }
 
     // ============================== VENN STUFF
     // ============================== VENN STUFF
-    // ============================== VENN STUFF
+    // ============================== VENN STUFF    
 
     public static class BankColors
     {
@@ -5744,31 +5752,71 @@ namespace Gekko
         /// X axis: a tick and label where a new year starts (GekkoTime.super), thinned so labels do not overlap.
         /// One period per year (annual, undated): the label sits under the middle of the bar.
         /// </summary>
+        /// <summary>
+        /// The year labels under the bars. Annual: a tick and the year under the middle of its bar. Quarterly, monthly
+        /// etc.: the ticks mark the year boundaries (between 2020q4 and 2021q1), and the year stands in the middle of
+        /// its periods: | 2020q1 2020q2 2020q3 2020q4 | 2021q1 ... with "2020" centred under the first four. Every
+        /// boundary gets a tick unless the years are very narrow; the years are labelled every yearStep years.
+        /// </summary>
         void DrawYears(double left, double top, double ph, double slot, int n)
         {
             int firstYear = axis.At(first).super, lastYear = axis.At(first + n - 1).super;
             double periodsPerYear = Math.Max(1.0, n / (double)Math.Max(1, lastYear - firstYear + 1));
             bool onePerYear = n == lastYear - firstYear + 1;
             int yearStep = NiceInt((int)Math.Ceiling(44 / (slot * periodsPerYear)));
-            int previous = int.MinValue;
-            for (int k = 0; k < n; k++)
+
+            if (onePerYear)
             {
-                GekkoTime t = axis.At(first + k);
-                int year = t.super;
-                bool startsYear = year != previous && (k > 0 || onePerYear || t.sub == 1);
-                previous = year;
-                if (!startsYear || year % yearStep != 0) continue;
-                double x = Math.Round(left + k * slot + (onePerYear ? slot / 2 : 0)) + 0.5;
-                Children.Add(new Line { X1 = x, X2 = x, Y1 = top + ph, Y2 = top + ph + 4, Stroke = AxisBrush, StrokeThickness = 1 });
-                Add(new TextBlock
+                for (int k = 0; k < n; k++)
                 {
-                    Text = year.ToString(CultureInfo.InvariantCulture),
-                    FontSize = 11,
-                    Foreground = MutedBrush,
-                    Width = 50,
-                    TextAlignment = TextAlignment.Center
-                }, x - 25, top + ph + 5);
+                    int year = axis.At(first + k).super;
+                    if (year % yearStep != 0) continue;
+                    double x = Math.Round(left + k * slot + slot / 2) + 0.5;
+                    AddTick(x, top + ph);
+                    AddYearLabel(year, x, top + ph);
+                }
+                return;
             }
+
+            // Sub-annual: the runs of periods of each year (the first and last may be part of a year).
+            bool tickEveryYear = slot * periodsPerYear >= 5;
+            int start = 0;
+            while (start < n)
+            {
+                int year = axis.At(first + start).super;
+                int end = start;
+                while (end + 1 < n && axis.At(first + end + 1).super == year) end++;
+                double x0 = left + start * slot, x1 = left + (end + 1) * slot;
+                bool labelled = year % yearStep == 0;
+
+                // The boundary before the year: not at the left edge when the year is cut there (it starts mid-year).
+                bool startsYear = start > 0 || axis.At(first).sub == 1;
+                if (startsYear && (tickEveryYear || labelled)) AddTick(Math.Round(x0) + 0.5, top + ph);
+
+                // The boundary after the last year shown, if it ends there (the next period on the axis is a new year).
+                if (end == n - 1 && first + n < axis.Length && axis.At(first + n).super != year && (tickEveryYear || labelled))
+                    AddTick(Math.Round(x1) + 0.5, top + ph);
+
+                if (labelled) AddYearLabel(year, (x0 + x1) / 2, top + ph);
+                start = end + 1;
+            }
+        }
+
+        void AddTick(double x, double y)
+        {
+            Children.Add(new Line { X1 = x, X2 = x, Y1 = y, Y2 = y + 4, Stroke = AxisBrush, StrokeThickness = 1 });
+        }
+
+        void AddYearLabel(int year, double centerX, double y)
+        {
+            Add(new TextBlock
+            {
+                Text = year.ToString(CultureInfo.InvariantCulture),
+                FontSize = 11,
+                Foreground = MutedBrush,
+                Width = 50,
+                TextAlignment = TextAlignment.Center
+            }, centerX - 25, y + 5);
         }
 
         void AddCenteredText(string text, double fontSize, double left, double width, double centerY)

@@ -1235,7 +1235,22 @@ namespace Gekko
                 listing.LineOfPeriod[k] = listing.Lines.Count;
                 listing.Lines.Add(sb.ToString());
             }
+
+            // No period lines: say why, rather than an empty table (CountLines counts this line too).
+            if (listing.Lines.Count == 2)
+                listing.Lines.Add(Math.Max(lo, 0) > last
+                    ? "(no periods of this series in the chosen period)"
+                    : "(no period found by the check here: untick 'Only +++' to see all periods)");
             return listing;
+        }
+
+        /// <summary>
+        /// The number of lines FormatComparison writes for the series: the header, the rule, and its period lines, or
+        /// one note line when there are none. The Values tab uses it to know where each series starts.
+        /// </summary>
+        public static int CountLines(SeriesComparison c, int lo, int hi, CheckKind check, int slotMask, bool onlyFound)
+        {
+            return 2 + Math.Max(1, CountShownPeriods(c, lo, hi, check, slotMask, onlyFound));
         }
 
         /// <summary>
