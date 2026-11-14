@@ -475,6 +475,7 @@
                                         <RowDefinition/>
                                     </Grid.RowDefinitions>
                                     <TextBox Name="FromBox" Grid.RowSpan="2" Style="{StaticResource PeriodBoxStyle}"
+                                             PreviewMouseLeftButtonDown="PeriodBox_PreviewMouseLeftButtonDown" GotKeyboardFocus="PeriodBox_GotKeyboardFocus"
                                              PreviewKeyDown="PeriodBox_PreviewKeyDown" LostKeyboardFocus="PeriodBox_LostKeyboardFocus"
                                              PreviewMouseWheel="PeriodBox_PreviewMouseWheel"
                                              ToolTip="First period, in any frequency: type e.g. 2010 or 2010q1 and press Enter, or step with the arrows, Up/Down or the mouse wheel. Grey: from the start."/>
@@ -498,6 +499,7 @@
                                         <RowDefinition/>
                                     </Grid.RowDefinitions>
                                     <TextBox Name="ToBox" Grid.RowSpan="2" Style="{StaticResource PeriodBoxStyle}"
+                                             PreviewMouseLeftButtonDown="PeriodBox_PreviewMouseLeftButtonDown" GotKeyboardFocus="PeriodBox_GotKeyboardFocus"
                                              PreviewKeyDown="PeriodBox_PreviewKeyDown" LostKeyboardFocus="PeriodBox_LostKeyboardFocus"
                                              PreviewMouseWheel="PeriodBox_PreviewMouseWheel"
                                              ToolTip="Last period, in any frequency: type e.g. 2020 or 2020q4 and press Enter, or step with the arrows, Up/Down or the mouse wheel. Grey: to the end."/>
@@ -743,18 +745,18 @@
                                 </Grid.ColumnDefinitions>
                                 <Button Name="PrevButton" Grid.Column="0" Content="&#x25B2; Previous"
                                         Style="{StaticResource RoundedSmallButtonStyle}" Click="PrevButton_Click"
-                                        ToolTip="Jump to the previous series (Ctrl+Up)"/>
+                                        ToolTip="Jump to the previous series (Ctrl+PgUp)"/>
                                 <Button Name="NextButton" Grid.Column="1" Content="&#x25BC; Next" Margin="6,0,0,0"
                                         Style="{StaticResource RoundedSmallButtonStyle}" Click="NextButton_Click"
-                                        ToolTip="Jump to the next series (Ctrl+Down)"/>
+                                        ToolTip="Jump to the next series (Ctrl+PgDn)"/>
                                 <TextBlock Name="NavText" Grid.Column="2" Margin="12,0,0,0" FontWeight="SemiBold"
                                            Foreground="#FF1F4E79" VerticalAlignment="Center"/>
                                 <TextBlock Name="LegendText" Grid.Column="3" Margin="16,0,8,0" Foreground="#FF888888"
                                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                 <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <CheckBox Name="ShowRobustCheck" Content="Show Robust" IsChecked="True" Margin="0,0,12,0"
+                                    <CheckBox Name="ShowRobustCheck" Content="Show Robust" Margin="0,0,12,0"
                                               VerticalAlignment="Center"
-                                              ToolTip="Show the % ROBUST column next to % DIFF (two datafiles)"
+                                              ToolTip="Show the % ROBUST column next to % DIFF (two datafiles). Ticked by itself when %Rob sorting or the Robust (%) criterion is chosen."
                                               Checked="OnlyFound_Changed" Unchecked="OnlyFound_Changed"/>
                                     <CheckBox Name="OnlyFoundCheck" Content="Only +++"
                                               VerticalAlignment="Center" ToolTip="Only the periods found by the current check"
@@ -768,25 +770,52 @@
                                      TextWrapping="NoWrap" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
                                      IsInactiveSelectionHighlightEnabled="True"/>
                             <!-- The Values lines. Virtualizing with recycled rows of one fixed height, scrolled by whole lines
-                                 (so the scroll offset is a line number). Whole lines are selected; Ctrl+C copies them. The name
-                                 and rule lines are blue, +++ red (ValuesLine). -->
+                                 (so the scroll offset is a line number). Whole lines are selected (click, Shift+click,
+                                 Ctrl+click); Ctrl+C or right-click Copy copies them. Ctrl+A selects all lines: Tag="All" (no
+                                 lines are made for it, see ValuesList_PreviewKeyDown). The name line is bold, +++ red
+                                 (ValuesLine). No colour on the line under the mouse. -->
                             <ListBox Grid.Row="2" Name="ValuesList" Visibility="Collapsed" SelectionMode="Extended"
                                      FontFamily="Courier New" FontSize="11" BorderBrush="#FFACACAC" Padding="2,2"
                                      VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                                      VirtualizingPanel.ScrollUnit="Item" ScrollViewer.CanContentScroll="True"
                                      ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto"
                                      ScrollViewer.ScrollChanged="ValuesList_ScrollChanged" IsVisibleChanged="ValuesList_IsVisibleChanged"
-                                     PreviewKeyDown="ValuesList_PreviewKeyDown">
+                                     PreviewKeyDown="ValuesList_PreviewKeyDown"
+                                     PreviewMouseLeftButtonDown="ValuesList_PreviewMouseLeftButtonDown"
+                                     PreviewMouseRightButtonDown="ValuesList_PreviewMouseRightButtonDown">
+                                <ListBox.ContextMenu>
+                                    <ContextMenu>
+                                        <MenuItem Header="Copy" InputGestureText="Ctrl+C" Click="ValuesCopySelected_Click"/>
+                                    </ContextMenu>
+                                </ListBox.ContextMenu>
                                 <ListBox.ItemContainerStyle>
                                     <Style TargetType="ListBoxItem">
                                         <Setter Property="Padding" Value="2,0"/>
                                         <Setter Property="Height" Value="14"/>
                                         <Setter Property="HorizontalContentAlignment" Value="Left"/>
+                                        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="ListBoxItem">
+                                                    <Border Name="Bd" Background="Transparent" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                                                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsSelected" Value="True">
+                                                            <Setter TargetName="Bd" Property="Background" Value="#FFCCE4F7"/>
+                                                        </Trigger>
+                                                        <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="All">
+                                                            <Setter TargetName="Bd" Property="Background" Value="#FFCCE4F7"/>
+                                                        </DataTrigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
                                     </Style>
                                 </ListBox.ItemContainerStyle>
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
-                                        <TextBlock MinWidth="{Binding Width}" Foreground="{Binding Brush}"><Run Text="{Binding Main, Mode=OneWay}"/><Run Text="{Binding Mark, Mode=OneWay}" Foreground="{Binding MarkBrush}"/></TextBlock>
+                                        <TextBlock MinWidth="{Binding Width}" FontWeight="{Binding Weight}" Foreground="{Binding Brush}"><Run Text="{Binding Main, Mode=OneWay}"/><Run Text="{Binding Mark, Mode=OneWay}" Foreground="{Binding MarkBrush}"/></TextBlock>
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>

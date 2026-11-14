@@ -1952,7 +1952,9 @@ namespace Gekko
         /// <summary>The Absolute/Relative/Robust boxes of the Differences check apply at once.</summary>
         void ThresholdCheck_Changed(object sender, RoutedEventArgs e)
         {
-            if (ready) ApplyEdits();
+            if (!ready) return;
+            if (ReferenceEquals(sender, DiffRobustCheck)) UpdateShowRobust();
+            ApplyEdits();
         }
 
         /// <summary>
@@ -2665,6 +2667,23 @@ namespace Gekko
             }
         }
 
+        /// <summary>
+        /// The first click into a period box selects its whole text, so typing replaces it (also the grey text of an
+        /// open end). A click in a box that already has the focus places the caret as usual.
+        /// </summary>
+        void PeriodBox_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            var box = (TextBox)sender;
+            if (box.IsKeyboardFocusWithin) return;
+            box.Focus();  // selects all (PeriodBox_GotKeyboardFocus)
+            e.Handled = true;  // so the click does not then place the caret and drop the selection
+        }
+
+        void PeriodBox_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            ((TextBox)sender).SelectAll();
+        }
+
         void PeriodBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
         {
             if (ready) CommitPeriod(ReferenceEquals(sender, FromBox));
@@ -2722,9 +2741,20 @@ namespace Gekko
         bool SortByDeviation => SortChoice != DeviationSort.None && state == CompareState.Datafiles
                                 && current != null && current.ActiveCount >= 2;
 
+        /// <summary>
+        /// "Show Robust" (the % ROBUST column in the Values tab) starts unticked and is ticked when robust sorting or the
+        /// Robust (%) criterion is chosen, unticked when neither is. It can still be switched by hand in between.
+        /// </summary>
+        void UpdateShowRobust()
+        {
+            bool robust = SortRobustRadio.IsChecked == true || DiffRobustCheck.IsChecked == true;
+            if ((ShowRobustCheck.IsChecked == true) != robust) ShowRobustCheck.IsChecked = robust;
+        }
+
         void SortRadio_Checked(object sender, RoutedEventArgs e)
         {
             if (!ready) return;
+            UpdateShowRobust();
             if (state == CompareState.Datafiles && current != null)
                 using (ShowBusy()) Refresh();
             UpdateSortCheck();
@@ -3448,6 +3478,7 @@ namespace Gekko
             LegendText.Text = string.Join("   ", Enumerable.Range(0, current.SlotCount).Where(s => current.Active[s])
                                                           .Select(s => "(" + (s + 1) + ") " + current.Banks[s].Name));
             valuesLines = new ValuesLineList(new List<SeriesComparison>(navList), starts, format, ValuesLineWidth(firstWidth));
+            SetAllValuesSelected(false);
             ValuesList.ItemsSource = valuesLines;
             ValuesList.Visibility = Visibility.Visible;
             DevText.Visibility = Visibility.Collapsed;
@@ -3619,22 +3650,77 @@ namespace Gekko
 
         // ---- copying and finding in the Values list
 
-        /// <summary>Ctrl+C copies the selected lines (in their order); Ctrl+A would select all lines, so it points to [Copy].</summary>
+        /// <summary>
+        /// All lines selected (Ctrl+A). The ListBox's own Select all would make every line (1.7 million objects for
+        /// 20,000 series), so instead the list's Tag says "All": every row shows as selected (a trigger in the row
+        /// template), and copying takes all lines. A click or a key that moves in the list ends it.
+        /// </summary>
+        bool AllValuesSelected => ValuesList.Tag as string == "All";
+
+        void SetAllValuesSelected(bool on)
+        {
+            if (on == AllValuesSelected) return;
+            ValuesList.Tag = on ? "All" : null;
+            if (on) ValuesList.UnselectAll();
+        }
+
+        /// <summary>Ctrl+C copies the selected lines (in their order); Ctrl+A selects all lines.</summary>
         void ValuesList_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            if (Keyboard.Modifiers != ModifierKeys.Control || valuesLines == null) return;
-            if (e.Key == Key.C)
+            if (valuesLines == null) return;
+            if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.C)
             {
-                List<ValuesLine> lines = ValuesList.SelectedItems.OfType<ValuesLine>().OrderBy(l => l.Index).ToList();
-                if (lines.Count > 0)
-                    CopyText(string.Join("\r\n", lines.Select(l => l.Text)), lines.Count == 1 ? "1 line copied." : lines.Count + " lines copied.");
+                CopySelectedValues();
                 e.Handled = true;
             }
-            else if (e.Key == Key.A)
+            else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.A)
             {
-                SetStatus("To copy all lines, click Copy.");
+                SetAllValuesSelected(true);
+                SetStatus("All " + valuesLines.Count.ToString("N0", Inv) + " lines selected: Ctrl+C or right-click Copy copies them.");
                 e.Handled = true;
             }
+            else if (e.Key != Key.LeftCtrl && e.Key != Key.RightCtrl && e.Key != Key.LeftShift && e.Key != Key.RightShift)
+                SetAllValuesSelected(false);
+        }
+
+        /// <summary>A click in the list ends "all selected" (and then selects as usual).</summary>
+        void ValuesList_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            SetAllValuesSelected(false);
+        }
+
+        /// <summary>
+        /// A right-click on a line that is not selected selects it (the ListBox does that), so Copy copies what was
+        /// clicked. With all lines selected it keeps them all.
+        /// </summary>
+        void ValuesList_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (AllValuesSelected) e.Handled = true;  // the menu still opens
+        }
+
+        void ValuesCopySelected_Click(object sender, RoutedEventArgs e)
+        {
+            CopySelectedValues();
+        }
+
+        /// <summary>The selected lines in their order (all of them after Ctrl+A) to the clipboard.</summary>
+        void CopySelectedValues()
+        {
+            if (valuesLines == null) return;
+            if (AllValuesSelected)
+            {
+                string all;
+                using (ShowBusy()) all = AllValuesText();
+                CopyText(all, "All " + valuesLines.Count.ToString("N0", Inv) + " lines copied.");
+                return;
+            }
+            List<ValuesLine> lines = ValuesList.SelectedItems.OfType<ValuesLine>().OrderBy(l => l.Index).ToList();
+            if (lines.Count == 0)
+            {
+                SetStatus("Select the lines to copy first (click, Shift+click, Ctrl+click), or press Ctrl+A for all.");
+                return;
+            }
+            CopyText(string.Join("\r\n", lines.Select(l => l.Text)), lines.Count == 1 ? "1 line copied." : lines.Count + " lines copied.");
         }
 
         /// <summary>All lines of the Values list as one text (for [Copy]); built only now.</summary>
@@ -3730,6 +3816,7 @@ namespace Gekko
             FindResult.Text = "Line " + (found + 1).ToString("N0", Inv) + " of " + count.ToString("N0", Inv)
                               + (!wrapped ? "" : dir > 0 ? " (from the top again)" : " (from the end again)");
             ScrollValuesToLine(found - 3);
+            SetAllValuesSelected(false);
             ValuesList.SelectedIndex = found;
             valuesBlock = BlockAt(found);
             ShowValuesNav();
@@ -3886,8 +3973,9 @@ namespace Gekko
         }
 
         /// <summary>
-        /// Alt+1/2/3 focus on a bank/folder (again: show all). Ctrl+Up / Ctrl+Down jump between the series of the
-        /// Values tab (the files of the Details tab); F11 or Alt+V hides or shows the list, diagram and controls
+        /// Alt+1/2/3 focus on a bank/folder (again: show all). Ctrl+PgUp / Ctrl+PgDn jump between the series of the
+        /// Values tab (the files of the Details tab); in the Values list PgUp/PgDn scroll a page and Ctrl+Up/Down a line;
+        /// Ctrl+F finds a line; F11 or Alt+V hides or shows the list, diagram and controls
         /// (pressed again: shows them).
         /// </summary>
         void Window_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -3923,6 +4011,22 @@ namespace Gekko
                 }
                 return;
             }
+            // The Values list scrolls like an editor (VS Code): PgUp/PgDn a page, Ctrl+Up/Down a line, without moving
+            // the selection. Not while typing in a box (the period, the filter, Find).
+            bool valuesShown = state == CompareState.Datafiles && valuesLines != null && Equals(Tabs.SelectedItem, ValuesTab)
+                               && ValuesList.IsVisible && !(Keyboard.FocusedElement is TextBoxBase);
+            if (valuesShown && Keyboard.Modifiers == ModifierKeys.None && (e.Key == Key.PageUp || e.Key == Key.PageDown))
+            {
+                ScrollViewer sv = ValuesScroll;
+                if (sv != null)
+                {
+                    if (e.Key == Key.PageDown) sv.PageDown();
+                    else sv.PageUp();
+                    e.Handled = true;
+                }
+                return;
+            }
+
             if (Keyboard.Modifiers != ModifierKeys.Control) return;
             if (e.Key == Key.F && state == CompareState.Datafiles && Equals(Tabs.SelectedItem, ValuesTab) && valuesLines != null)
             {
@@ -3930,16 +4034,29 @@ namespace Gekko
                 e.Handled = true;
                 return;
             }
-            if (e.Key != Key.Up && e.Key != Key.Down) return;
+            if (valuesShown && (e.Key == Key.Up || e.Key == Key.Down))
+            {
+                ScrollViewer sv = ValuesScroll;
+                if (sv != null)
+                {
+                    if (e.Key == Key.Down) sv.LineDown();
+                    else sv.LineUp();
+                    e.Handled = true;
+                }
+                return;
+            }
+
+            // Ctrl+PgUp / Ctrl+PgDn: the previous / next series (Folders: file).
+            if (e.Key != Key.PageUp && e.Key != Key.PageDown) return;
             if (!Equals(Tabs.SelectedItem, ValuesTab))
             {
                 Tabs.SelectedItem = ValuesTab;  // first show where we are
                 e.Handled = true;
                 return;
             }
+            e.Handled = true;  // also when there is nowhere to go (the tab control would switch tabs)
             if (NavCount == 0) return;
-            Navigate(e.Key == Key.Down ? 1 : -1);
-            e.Handled = true;
+            Navigate(e.Key == Key.PageDown ? 1 : -1);
         }
 
         // ---------------------------------------------------------------- diagram toggle
@@ -5274,7 +5391,7 @@ namespace Gekko
     /// <summary>Colours shared by the histogram and the Values tab.</summary>
     public static class CompareColors
     {
-        /// <summary>Series with data (blue histogram bars) and the name and rule lines of the Values tab: a muted blue.</summary>
+        /// <summary>Series with data (blue histogram bars): a muted blue.</summary>
         public static readonly Brush DataBlue = BankColors.FromRgb(0x4F, 0x73, 0x96);
         public static readonly Brush DataBlueHover = BankColors.FromRgb(0x34, 0x52, 0x6F);
 
@@ -5285,26 +5402,33 @@ namespace Gekko
 
     /// <summary>
     /// One line of the Values tab, made on demand by ValuesLineList. Main is the text, Mark the "+++" of a found period
-    /// (drawn in red), Brush the colour of Main (the name and rule lines in blue). Equal when it is the same line of the
-    /// same list, so the ListBox keeps its selection although a line object is made anew each time it is asked for.
+    /// (drawn in red), Weight and Brush bold and blue for the name line (the blue of the series name above the list).
+    /// Equal when it is the same line of the same list, so the ListBox keeps its selection although a line object is
+    /// made anew each time it is asked for.
     /// </summary>
     public sealed class ValuesLine
     {
-        public ValuesLine(ValuesLineList owner, int index, string main, string mark, Brush brush, double width)
+        /// <summary>The name lines: the blue of the series name above the Values list (NavText).</summary>
+        public static readonly Brush NameBrush = BankColors.FromRgb(0x1F, 0x4E, 0x79);
+
+        public ValuesLine(ValuesLineList owner, int index, string main, string mark, FontWeight weight, double width)
         {
             Owner = owner;
             Index = index;
             Main = main;
             Mark = mark;
-            Brush = brush;
+            Weight = weight;
             Width = width;
+            Brush = weight == FontWeights.Bold ? NameBrush : Brushes.Black;
         }
+
+        public Brush Brush { get; }
 
         public ValuesLineList Owner { get; }
         public int Index { get; }
         public string Main { get; }
         public string Mark { get; }
-        public Brush Brush { get; }
+        public FontWeight Weight { get; }
         public Brush MarkBrush => CompareColors.FoundRed;
 
         /// <summary>The width of the widest line, so the horizontal scrollbar does not change while scrolling.</summary>
@@ -5392,12 +5516,12 @@ namespace Gekko
             int k = line - starts[i];
             int last = starts[i + 1] - starts[i] - 1;  // the empty line
             string text = TextAt(line);
-            if (k <= 1)  // the name line and the rule under it
-                return new ValuesLine(this, line, text, "", CompareColors.DataBlue, width);
-            if (k < last && text.EndsWith(ValuesLayout.Mark, StringComparison.Ordinal))
+            if (k == 0)  // the name line
+                return new ValuesLine(this, line, text, "", FontWeights.Bold, width);
+            if (k > 1 && k < last && text.EndsWith(ValuesLayout.Mark, StringComparison.Ordinal))
                 return new ValuesLine(this, line, text.Substring(0, text.Length - ValuesLayout.Mark.Length), ValuesLayout.Mark,
-                                      Brushes.Black, width);
-            return new ValuesLine(this, line, text, "", Brushes.Black, width);
+                                      FontWeights.Normal, width);
+            return new ValuesLine(this, line, text, "", FontWeights.Normal, width);
         }
 
         // ---- IList (read-only)
