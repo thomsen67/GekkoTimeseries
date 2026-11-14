@@ -1676,9 +1676,16 @@ namespace Gekko
         private void comparecheckDatabanksToolStripMenuItem_Click(object sender, EventArgs e)
         {
             try
-            {                
-                WindowCompare xx = new WindowCompare();
-                xx.ShowDialog(); //TODO: thread, .Show(), and in xaml key="esc" stuff.
+            {
+                var thread = new Thread(() =>
+                {
+                    WindowCompare xx = new WindowCompare();
+                    xx.ShowDialog(); //TODO: thread, .Show(), and in xaml key="esc" stuff.
+                    System.Windows.Threading.Dispatcher.Run();
+                });
+                thread.SetApartmentState(ApartmentState.STA);
+                thread.IsBackground = true;                  
+                thread.Start();
             }
             catch
             {

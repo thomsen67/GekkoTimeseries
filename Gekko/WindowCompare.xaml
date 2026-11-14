@@ -622,17 +622,17 @@
                                             <CheckBox Grid.Row="2" Grid.Column="0" Name="DiffRobustCheck" Content="Robust (%)"
                                                       VerticalAlignment="Center" Margin="0,5,10,0"
                                                       Checked="ThresholdCheck_Changed" Unchecked="ThresholdCheck_Changed"
-                                                      ToolTip="Count a difference only when it is more than this threshold in percent, like Relative (%), but measured against the larger of datafile (2)'s value and its recent size: the mean of its absolute values over the last few periods (the period included; CheckSettings.RobustWindow, 4 by default). It is the ordinary % except where the series dips to or crosses zero, where the ordinary % blows up. Tick Absolute too to ignore tiny differences on series that stay small. The Values tab shows it as % ROBUST (Show Robust). Datafiles only (not used for the folder summaries)."/>
+                                                      ToolTip="Count a difference only when it is more than this threshold in percent, like Relative (%), but measured against the larger of datafile (2)'s value and its recent size. It is the ordinary % except where the series dips to or crosses zero, where the ordinary % blows up. Datafiles only (not used for the folder summaries)."/>
                                             <TextBox Grid.Row="2" Grid.Column="1" Name="DiffRobustThresholdBox" Width="70" Height="20" Text="0"
                                                      VerticalContentAlignment="Center" Margin="0,5,0,0" TextChanged="EditBox_TextChanged" PreviewKeyDown="EditBox_PreviewKeyDown" LostKeyboardFocus="EditBox_LostKeyboardFocus"
                                                      IsEnabled="{Binding IsChecked, ElementName=DiffRobustCheck}"
                                                      ToolTip="Robust threshold in percent, e.g. 0.1 (0: any difference)"/>
                                         </Grid>
                                         <TextBlock Style="{StaticResource HintStyle}" Margin="0,5,0,0"
-                                                   Text="A difference counts when it exceeds the ticked threshold; with several ticked, it must exceed all of them. A value against M differs; M against M is equal."/>
+                                                   Text="A difference counts when it exceeds the ticked threshold; with several ticked, it must exceed all of them."/>
                                     </StackPanel>
-                                    <TextBlock Style="{StaticResource HintStyle}" Margin="0,4,0,0"
-                                               Text="Folders: a file differs when, in some frequency, its copies do not have the same series, or a series differs in the period."/>
+                                    <!--<TextBlock Style="{StaticResource HintStyle}" Margin="0,4,0,0"
+                                               Text="Folders: a file differs when, in some frequency, its copies do not have the same series, or a series differs in the period."/>-->
                                 </StackPanel>
                             </TabItem>
                             <TabItem Header="Missings" Name="MissingsCheckTab" Style="{StaticResource CheckTabStyle}"
@@ -667,7 +667,7 @@
                 <TabControl Name="Tabs" SelectionChanged="Tabs_SelectionChanged">
                     <!-- "Names" (Datafiles) or "Files" (Folders); the header is set in code -->
                     <TabItem Header="Names" Name="NamesTab"
-                             ToolTip="Datafiles: click a name to see its values. Drag over names to select them (whole names only); right-click to plot them.">
+                             ToolTip="Datafiles: click a name to see its values. Drag over names to select them, right-click to plot them.">
                         <Grid Margin="4">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto"/>
@@ -756,7 +756,7 @@
                                 <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
                                     <CheckBox Name="ShowRobustCheck" Content="Show Robust" Margin="0,0,12,0"
                                               VerticalAlignment="Center"
-                                              ToolTip="Show the % ROBUST column next to % DIFF (two datafiles). Ticked by itself when %Rob sorting or the Robust (%) criterion is chosen."
+                                              ToolTip="Show the %rob (robust) column."
                                               Checked="OnlyFound_Changed" Unchecked="OnlyFound_Changed"/>
                                     <CheckBox Name="OnlyFoundCheck" Content="Only +++"
                                               VerticalAlignment="Center" ToolTip="Only the periods found by the current check"
@@ -841,7 +841,7 @@
 
                     <!-- Per period, the number of series found by the current check (Datafiles) -->
                     <TabItem Header="Histogram" Name="HistogramTab"
-                             ToolTip="Per period, for the selected area: red bars after a red number, the series found by the check; dark blue bars otherwise (e.g. after a black number), the series with data. Click a bar to filter on that period; double-click to list the names.">
+                             ToolTip="Number of series with an observation in the given period. Click a bar to filter on that period; double-click to list the names.">
                         <local:HistogramView x:Name="Histogram" Margin="4"/>
                     </TabItem>
                 </TabControl>

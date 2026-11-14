@@ -65,7 +65,7 @@ namespace Gekko
         {
             get
             {
-                if (IsPlaceholder) return IsFolderRow ? "(drag a folder here)" : "(drag a datafile here)";
+                if (IsPlaceholder) return IsFolderRow ? "(drop a folder here)" : "(drop a datafile here)";
                 return FolderPath ?? Bank.FilePath ?? "(artificial data)";
             }
         }
@@ -714,9 +714,9 @@ namespace Gekko
         }
 
         /// <summary>
-        /// The drop field and the list, for the current state. Datafiles: "Drag datafiles here"; while folders are
+        /// The drop field and the list, for the current state. Datafiles: "Drop datafiles here"; while folders are
         /// selected, the field is switched off and the rows (copies of a folder file) cannot be replaced, removed or
-        /// reordered, and there is no empty row. Folders: "Drag folders here".
+        /// reordered, and there is no empty row. Folders: "Drop folders here".
         /// </summary>
         void UpdateDropAndList()
         {
@@ -733,9 +733,9 @@ namespace Gekko
             BankList.AllowDrop = !off;
             DropZone.Opacity = off ? 0.55 : 1.0;
             DropZoneBorder.Stroke = DropNormal;
-            DropZoneHintText.Text = folders ? "Drag folders here"
-                                  : off ? "Folders are selected: you cannot drag datafiles here"
-                                  : "Drag datafiles here";
+            DropZoneHintText.Text = folders ? "Drop folders here"
+                                  : off ? "Folders are selected: you cannot drop datafiles here"
+                                  : "Drop datafiles here";
             DropZone.ToolTip = off
                 ? "The Datafiles view compares the copies of a datafile opened from the Files tab of the Folders view. Remove the folders to compare datafiles of your own."
                 : null;
@@ -1595,7 +1595,7 @@ namespace Gekko
                 selectedBank = -1;
                 string message = bankItems.Count == 0 && DatafilesLocked
                                      ? "Folders are selected. Click a datafile in the Files tab of the Folders view (top left) to compare its copies here."
-                               : bankItems.Count == 0 ? "Drag datafiles into the drop field to begin: one to look at its series, 2 or 3 to compare them."
+                               : bankItems.Count == 0 ? "Drop datafiles into the drop field to begin: one to look at its series, 2 or 3 to compare them."
                                : "The datafiles contain no series.";
                 Venn.SetState(null, message, 0, -1, FlagFilter.Any, -1);
                 selection = null;
@@ -1782,7 +1782,7 @@ namespace Gekko
             {
                 // Keep the selection: while the folders are compared again (e.g. after hiding one) it is restored.
                 string message = folderComputing ? "Comparing the folders ..."
-                               : folderItems.Count == 0 ? "Drag folders into the drop field: one to look at its datafiles, 2 or 3 to compare them."
+                               : folderItems.Count == 0 ? "Drop folders into the drop field: one to look at its datafiles, 2 or 3 to compare them."
                                : "The folders could not be compared. " + (folderStatus ?? "");
                 Venn.SetState(null, message, 0, -1, FlagFilter.Any, -1);
             }
@@ -3157,8 +3157,8 @@ namespace Gekko
         }
 
         /// <summary>
-        /// A plain click on a name (no drag, no Shift/Ctrl): jump to it in the Values tab. A plain click while names are
-        /// selected only removes the selection. Otherwise (a drag) the selection is widened to whole names. Done after
+        /// A plain click on a name (no drop, no Shift/Ctrl): jump to it in the Values tab. A plain click while names are
+        /// selected only removes the selection. Otherwise (a drop) the selection is widened to whole names. Done after
         /// the RichTextBox has finished its own handling of the click.
         /// </summary>
         void NamesText_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -4119,8 +4119,8 @@ namespace Gekko
                 Height = 12
             };
             DiagramToggle.ToolTip = diagramHidden
-                ? "Show the list, the diagram and the controls again (F11 or Alt+V)"
-                : "Hide the list, the diagram and the controls to give the tabs more room (F11 or Alt+V)";
+                ? "Collapse the field (F11 or Alt+V)"
+                : "Expand the field (F11 or Alt+V)";
         }
 
         // ---------------------------------------------------------------- controls
@@ -4378,7 +4378,7 @@ namespace Gekko
 
         // ---------------------------------------------------------------- dropping files and folders
 
-        // What the dragged paths can do in the current state (worked out once per drag, see DropEffectFor).
+        // What the dragged paths can do in the current state (worked out once per drop, see DropEffectFor).
         object dragData;
         DragDropEffects dragEffect;
 
@@ -4708,7 +4708,7 @@ namespace Gekko
 
         /// <summary>
         /// Esc closes the window. This is the bubbling KeyDown, so Esc that something else uses first (closing a menu,
-        /// undoing typing in a period box, cancelling a splitter drag) does not close it.
+        /// undoing typing in a period box, cancelling a splitter drop) does not close it.
         /// </summary>
         void Window_KeyDown(object sender, KeyEventArgs e)
         {
@@ -5024,13 +5024,13 @@ namespace Gekko
             double topRightBottom = double.NegativeInfinity;
             for (int s = 0; s < model.SlotCount; s++) PlaceBankTag(tags[s], s, centers[s], r, width, height, ref topRightBottom);
 
-            string word = model.SlotWord;
-            idleCaption = focusSlot >= 0 && focusSlot < model.SlotCount
-                ? "Focus on " + word + " " + (focusSlot + 1) + ": the other " + word + "s are greyed out. Press Alt+" + (focusSlot + 1) + " again to show them."
-                : "Black: all " + model.ItemWord + ". Red: " + model.FoundPhrase + ". Click a number or an area. Click a " + word + "'s box for the whole " + word + ".";
-            caption = new TextBlock { FontSize = 12, Foreground = TextBrush, TextTrimming = TextTrimming.CharacterEllipsis, Width = width - 4 };
-            caption.Text = SelectionCaption() ?? idleCaption;
-            Add(caption, 2, height - 20);
+            //string word = model.SlotWord;
+            //idleCaption = focusSlot >= 0 && focusSlot < model.SlotCount
+            //    ? "Focus on " + word + " " + (focusSlot + 1) + ": the other " + word + "s are greyed out. Press Alt+" + (focusSlot + 1) + " again to show them."
+            //    : "Black: all " + model.ItemWord + ". Red: " + model.FoundPhrase + ". Click a number or an area. Click a " + word + "'s box for the whole " + word + ".";
+            //caption = new TextBlock { FontSize = 12, Foreground = TextBrush, TextTrimming = TextTrimming.CharacterEllipsis, Width = width - 4 };
+            //caption.Text = SelectionCaption() ?? idleCaption;
+            //Add(caption, 2, height - 20);
         }
 
         void RaiseArea(int mask, AreaClickKind kind)
