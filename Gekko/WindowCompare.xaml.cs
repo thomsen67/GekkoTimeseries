@@ -109,7 +109,7 @@ namespace Gekko
         {
             get
             {
-                string what = IsFolderRow ? "folder" : "databank";
+                string what = IsFolderRow ? "folder" : "datafile";
                 return IsPlaceholder
                     ? "Add one of the most recently compared " + what + "s"
                     : "Replace this " + what + " with one of the most recently compared " + what + "s";
@@ -384,7 +384,7 @@ namespace Gekko
             ready = true;
             UpdateStateControls();
             BanksChanged();
-            SetStatus("Drop databank files to compare them (or click Folders to compare folders), drag rows to reorder.");
+            SetStatus("Drop datafiles to compare them (or click Folders to compare folders), drag rows to reorder.");
         }
 
         /// <summary>The number of banks/folders in the diagram: 1 when the list has only one, else "first 2" or "first 3".</summary>
@@ -655,7 +655,7 @@ namespace Gekko
         }
 
         string FilterTip => state == CompareState.Folders
-            ? "Only these data files are compared (matched against the file name and the path inside the folder, e.g. *.gbk or sub\\*.gbk). A pattern starting with - leaves files out, e.g. *.gbk -old\\*. Empty: all files."
+            ? "Only these datafiles are compared (matched against the file name and the path inside the folder, e.g. *.gbk or sub\\*.gbk). A pattern starting with - leaves files out, e.g. *.gbk -old\\*. Empty: all files."
             : "Only these series are compared. A pattern starting with - leaves series out: p* q* -pa* -pd* is all p... and q... series except pa... and pd.... Empty: all series. A ticked File list (below) restricts the series further.";
 
         void LoadView()
@@ -676,7 +676,7 @@ namespace Gekko
         void UpdateStateControls()
         {
             bool folders = state == CompareState.Folders;
-            Title = folders ? "Compare folders" : "Compare databanks";
+            Title = folders ? "Compare folders" : "Compare datafiles";
             UpdateFreqBar();
             UpdateFilterHint();
             UpdateFileListControls();
@@ -686,6 +686,7 @@ namespace Gekko
             IgnoreDimsCheck.Visibility = folders ? Visibility.Collapsed : Visibility.Visible;
             ValuesTab.Header = folders ? "Details" : "Values";
             OnlyFoundCheck.Visibility = folders ? Visibility.Collapsed : Visibility.Visible;
+            ShowRobustCheck.Visibility = OnlyFoundCheck.Visibility;
             ContentsColumn.Header = folders ? "Files" : "Series";
             UpdateDropAndList();
             UpdateOpenedFromText();
@@ -701,7 +702,7 @@ namespace Gekko
             }
             else if (state == CompareState.Datafiles && DatafilesLocked)
             {
-                StateInfoText.Text = "Folders are selected: open a data file from the Files tab of the Folders view.";
+                StateInfoText.Text = "Folders are selected: open a datafile from the Files tab of the Folders view.";
                 StateInfoText.Visibility = Visibility.Visible;
             }
             else
@@ -734,7 +735,7 @@ namespace Gekko
                                   : off ? "Folders are selected: you cannot drag datafiles here"
                                   : "Drag datafiles here";
             DropZone.ToolTip = off
-                ? "The Datafiles view compares the copies of a data file opened from the Files tab of the Folders view. Remove the folders to compare databank files of your own."
+                ? "The Datafiles view compares the copies of a datafile opened from the Files tab of the Folders view. Remove the folders to compare datafiles of your own."
                 : null;
         }
 
@@ -947,7 +948,7 @@ namespace Gekko
             if (!ready || busy) return;
             if (bankItems.Count == 0 && folderItems.Count == 0)
             {
-                SetStatus("Nothing to refresh: no databanks or folders are loaded.");
+                SetStatus("Nothing to refresh: no datafiles or folders are loaded.");
                 return;
             }
             using (ShowBusy())
@@ -975,12 +976,12 @@ namespace Gekko
                     if (reread > 0) MarkDirty(CompareState.Datafiles, DirtyList);
                     Recompute();  // compares the folders again
                     what = "Comparing the folders again"
-                           + (reread > 0 ? "; " + reread + (reread == 1 ? " opened data file" : " opened data files") + " read again." : ".");
+                           + (reread > 0 ? "; " + reread + (reread == 1 ? " opened datafile" : " opened datafiles") + " read again." : ".");
                 }
                 else
                 {
                     if (reread > 0) BanksChanged(keepScope: true);
-                    what = reread == 1 ? "1 databank read again." : reread + " databanks read again.";
+                    what = reread == 1 ? "1 datafile read again." : reread + " datafiles read again.";
                 }
                 if (failed.Count > 0) what += " Could not read (old contents kept): " + string.Join(", ", failed) + ".";
                 SetStatus(what);
@@ -999,7 +1000,7 @@ namespace Gekko
             List<string> paths = folders ? info.Folders : info.Banks;
             bool can = banks.Count == 0 && paths.Count > 0 && (folders || !DatafilesLocked);
             ResumeButton.IsEnabled = can;
-            string what = folders ? "folders" : "databanks";
+            string what = folders ? "folders" : "datafiles";
             ResumeButton.ToolTip = paths.Count == 0
                 ? "Load the " + what + " that were in the list when the window was last closed (none saved yet)"
                 : "Load the " + what + " that were in the list when the window was last closed, comparing the first "
@@ -1020,7 +1021,7 @@ namespace Gekko
             List<string> missing = paths.Except(found).ToList();
             if (found.Count == 0)
             {
-                SetStatus("None of the " + (folders ? "folders" : "databanks") + " from last time exist any more: " + string.Join(", ", missing) + ".");
+                SetStatus("None of the " + (folders ? "folders" : "datafiles") + " from last time exist any more: " + string.Join(", ", missing) + ".");
                 return;
             }
             compare3Choice = info.Compare3;  // BanksChanged sets "first 2" / "first 3" from it
@@ -1069,7 +1070,7 @@ namespace Gekko
             List<string> paths = LoadRecent(folders);
             if (paths.Count == 0)
             {
-                menu.Items.Add(new MenuItem { Header = new TextBlock { Text = folders ? "No recent folders" : "No recent databanks" }, IsEnabled = false });
+                menu.Items.Add(new MenuItem { Header = new TextBlock { Text = folders ? "No recent folders" : "No recent datafiles" }, IsEnabled = false });
             }
             for (int i = 0; i < paths.Count; i++)
             {
@@ -1299,11 +1300,11 @@ namespace Gekko
                         compared[s].Span(fb.Freq, out first, out last);
                         ComparePeriods.Widen(ref start, ref end, first, last);
                     }
-                    counts.Add("bank " + (s + 1) + ": " + count + " series" + (on ? "" : " (not shown)"));
+                    counts.Add("datafile " + (s + 1) + ": " + count + " series" + (on ? "" : " (not shown)"));
                 }
                 string span = ComparePeriods.IsRange(start, end) ? start + "–" + end : "no data shown";
                 fb.SpanText.Text = span;
-                fb.Button.ToolTip = "Compare the " + fb.Name.ToLowerInvariant() + " series. Shown banks: " + span
+                fb.Button.ToolTip = "Compare the " + fb.Name.ToLowerInvariant() + " series. Shown datafiles: " + span
                                     + " (" + string.Join(", ", counts) + ")";
             }
         }
@@ -1591,9 +1592,9 @@ namespace Gekko
                 selectedMask = 0;
                 selectedBank = -1;
                 string message = bankItems.Count == 0 && DatafilesLocked
-                                     ? "Folders are selected. Click a data file in the Files tab of the Folders view (top left) to compare its copies here."
-                               : bankItems.Count == 0 ? "Drag databank files into the drop field to begin: one to look at its series, 2 or 3 to compare them."
-                               : "The databanks contain no series.";
+                                     ? "Folders are selected. Click a datafile in the Files tab of the Folders view (top left) to compare its copies here."
+                               : bankItems.Count == 0 ? "Drag datafiles into the drop field to begin: one to look at its series, 2 or 3 to compare them."
+                               : "The datafiles contain no series.";
                 Venn.SetState(null, message, 0, -1, FlagFilter.Any, -1);
                 selection = null;
                 UpdateSeriesCounts(null);
@@ -1779,7 +1780,7 @@ namespace Gekko
             {
                 // Keep the selection: while the folders are compared again (e.g. after hiding one) it is restored.
                 string message = folderComputing ? "Comparing the folders ..."
-                               : folderItems.Count == 0 ? "Drag folders into the drop field: one to look at its data files, 2 or 3 to compare them."
+                               : folderItems.Count == 0 ? "Drag folders into the drop field: one to look at its datafiles, 2 or 3 to compare them."
                                : "The folders could not be compared. " + (folderStatus ?? "");
                 Venn.SetState(null, message, 0, -1, FlagFilter.Any, -1);
             }
@@ -2028,7 +2029,7 @@ namespace Gekko
                     .ToList();
                 return new Selection
                 {
-                    Description = "All of bank " + (selectedBank + 1) + " (" + current.Banks[selectedBank].Name + ", "
+                    Description = "All of datafile " + (selectedBank + 1) + " (" + current.Banks[selectedBank].Name + ", "
                                   + series.Count + " series)",
                     Series = series,
                     SlotMask = 1 << selectedBank,
@@ -2317,8 +2318,8 @@ namespace Gekko
             if (!dataCounts && check == CheckKind.Differences && !selection.IsComparison)
             {
                 Histogram.ShowMessage(current.SlotCount == 1
-                    ? "With one databank there is nothing to compare. Choose the Missings or Zeroes check."
-                    : "Series that exist in only one bank have nothing to be compared with. Choose an overlap, or the Missings or Zeroes check.");
+                    ? "With one datafile there is nothing to compare. Choose the Missings or Zeroes check."
+                    : "Series that exist in only one datafile have nothing to be compared with. Choose an overlap, or the Missings or Zeroes check.");
                 return;
             }
             if (!current.HasSpan)
@@ -2758,7 +2759,7 @@ namespace Gekko
             if (selection == null || current == null)
             {
                 NamesTab.Header = "Names";
-                NamesHeader.Text = "Click a number, an area or a bank's box in the diagram to list its series.";
+                NamesHeader.Text = "Click a number, an area or a datafile's box in the diagram to list its series.";
                 NamesHeader.ToolTip = null;
                 SetNamesText(new List<string>(), new HashSet<string>(), false);
                 return;
@@ -2927,6 +2928,40 @@ namespace Gekko
         void IgnoreDims_Changed(object sender, RoutedEventArgs e)
         {
             if (ready && state == CompareState.Datafiles) ShowNames();
+        }
+
+        /// <summary>[Copy] in the Values tab (Details in the Folders state): its whole text.</summary>
+        void CopyValues_Click(object sender, RoutedEventArgs e)
+        {
+            string text = DevText.Text;
+            if (string.IsNullOrEmpty(text)) return;
+            try
+            {
+                Clipboard.SetText(text);
+                SetStatus((state == CompareState.Folders ? "Details" : "Values") + " copied to the clipboard.");
+            }
+            catch (Exception ex)
+            {
+                SetStatus("Could not copy to the clipboard: " + ex.Message);
+            }
+        }
+
+        /// <summary>Right-click Copy on a cell of the list (Name, Series/Files, Full path): the cell's text.</summary>
+        void CellCopy_Click(object sender, RoutedEventArgs e)
+        {
+            var cell = ((sender as MenuItem)?.Parent as ContextMenu)?.PlacementTarget as TextBlock;
+            if (cell == null || (cell.DataContext as BankItem)?.IsPlaceholder == true) return;
+            string text = cell.Text;
+            if (string.IsNullOrEmpty(text)) return;
+            try
+            {
+                Clipboard.SetText(text);
+                SetStatus("Copied: " + text);
+            }
+            catch (Exception ex)
+            {
+                SetStatus("Could not copy to the clipboard: " + ex.Message);
+            }
         }
 
         void CopyNames_Click(object sender, RoutedEventArgs e)
@@ -3396,7 +3431,9 @@ namespace Gekko
                 blockStarts.Add(line);
                 blockSeries.Add(c);
                 DeviationListing listing = CompareEngine.FormatComparison(c, from, to, check, selection.SlotMask, onlyFound,
-                                                                          CompareEngine.Freqpretty(c.Name), firstWidth, settings);
+                                                                          CompareEngine.Freqpretty(c.Name), firstWidth, settings,
+                                                                          ShowRobustCheck.IsChecked == true,
+                                                                          SortByDeviation ? SortChoice : DeviationSort.None);
                 foreach (string l in listing.Lines)
                 {
                     sb.Append(l).Append("\r\n");
@@ -3681,7 +3718,7 @@ namespace Gekko
 
         /// <summary>
         /// Alt+1/2/3 focus on a bank/folder (again: show all). Ctrl+Up / Ctrl+Down jump between the series of the
-        /// Values tab (the files of the Details tab); F11 or Alt+Enter hides or shows the list, diagram and controls
+        /// Values tab (the files of the Details tab); F11 or Alt+V hides or shows the list, diagram and controls
         /// (pressed again: shows them).
         /// </summary>
         void Window_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -3701,7 +3738,7 @@ namespace Gekko
             {
                 // With Alt held, WPF reports the key as Key.System and the real key in SystemKey.
                 Key key = e.Key == Key.System ? e.SystemKey : e.Key;
-                if (key == Key.Enter)
+                if (key == Key.V)
                 {
                     ToggleDiagram();
                     e.Handled = true;
@@ -3801,8 +3838,8 @@ namespace Gekko
                 Height = 12
             };
             DiagramToggle.ToolTip = diagramHidden
-                ? "Show the list, the diagram and the controls again (F11 or Alt+Enter)"
-                : "Hide the list, the diagram and the controls to give the tabs more room (F11 or Alt+Enter)";
+                ? "Show the list, the diagram and the controls again (F11 or Alt+V)"
+                : "Hide the list, the diagram and the controls to give the tabs more room (F11 or Alt+V)";
         }
 
         // ---------------------------------------------------------------- controls
@@ -4085,9 +4122,9 @@ namespace Gekko
 
         string DropRefusal()
         {
-            if (state == CompareState.Folders) return "Only folders can be dropped here. Click Datafiles (top left) to compare databank files.";
-            if (DatafilesLocked) return "Folders are selected: open a data file from the Files tab of the Folders view, or remove the folders to compare databank files of your own.";
-            return "Only databank files can be dropped here. Click Folders (top left) to compare folders.";
+            if (state == CompareState.Folders) return "Only folders can be dropped here. Click Datafiles (top left) to compare datafiles.";
+            if (DatafilesLocked) return "Folders are selected: open a datafile from the Files tab of the Folders view, or remove the folders to compare datafiles of your own.";
+            return "Only datafiles can be dropped here. Click Folders (top left) to compare folders.";
         }
 
         void DropZone_DragEnter(object sender, DragEventArgs e)
@@ -4187,8 +4224,8 @@ namespace Gekko
                 }
             }
 
-            string status = added == 1 ? "1 databank added." : added + " databanks added.";
-            if (skipped.Count > 0) status += " Skipped banks already in the list: " + string.Join(", ", skipped) + ".";
+            string status = added == 1 ? "1 datafile added." : added + " datafiles added.";
+            if (skipped.Count > 0) status += " Skipped datafiles already in the list: " + string.Join(", ", skipped) + ".";
             if (failure != null) status += " " + failure;
             SetStatus(status);
         }
@@ -4468,14 +4505,18 @@ namespace Gekko
         const double DefaultSideMargin = 200;
 
         /// <summary>
-        /// Bank and folder names in the boxes wrap at NameMaxWidth pixels onto at most MaxNameLines lines, preferably
+        /// Bank and folder names, on top in the boxes, wrap at the width of the columns under them (at least
+        /// NameMinWidth pixels) onto at most MaxNameLines lines, preferably
         /// after _ . - \ / (BreakableName), so e.g. "makrobk_2024.gbk" becomes "makrobk_" and "2024.gbk". A name
         /// longer than MaxNameLength characters is first shortened (middle replaced by "..."), and if it still needs
         /// more lines (wide letters), the last line ends with "...". The full name is in the box's tooltip.
         /// Narrow, so that the boxes do not run into the circles.
         /// </summary>
         public const int MaxNameLength = 45;
-        const double NameMaxWidth = 95;
+        const double NameMinWidth = 90;
+
+        /// <summary>The fine line between the two columns of a box.</summary>
+        static readonly Brush SeparatorBrush = BankColors.FromRgb(0xD6, 0xD6, 0xD6);
         const int MaxNameLines = 3;
 
         /// <summary>Gap between the bottom (third) circle and its box, in radii (keeps the box clear of the top-right circle).</summary>
@@ -4809,8 +4850,8 @@ namespace Gekko
         // ---------------------------------------------------------------- bank labels
 
         /// <summary>
-        /// A box: on the left the number badge with the hide/show link under it; to the right, one under the other,
-        /// the name (wrapped onto at most MaxNameLines lines, see MaxNameLength) and the model's info lines (e.g. "1990–2025" and
+        /// A box: on top the name (wrapped onto at most MaxNameLines lines, see MaxNameLength); under it, on the left the
+        /// number badge with the hide/show link under it, a fine line, and on the right the model's info lines (e.g. "1990–2025" and
         /// "260 series", or "812 data files").
         /// </summary>
         Border BuildBankTag(int s)
@@ -4828,7 +4869,7 @@ namespace Gekko
                 CornerRadius = new CornerRadius(10),
                 Background = on ? BankColors.Solid(s) : HiddenStroke,
                 HorizontalAlignment = HorizontalAlignment.Center,  // centered over the hide/show link
-                Margin = new Thickness(0, 1, 0, 0),
+                Margin = new Thickness(0, 4, 0, 0),                // a little down; the link moves up as much, so it stays put
                 Child = new TextBlock
                 {
                     Text = (s + 1).ToString(CultureInfo.InvariantCulture),
@@ -4839,7 +4880,6 @@ namespace Gekko
                 }
             };
 
-            var lines = new StackPanel();
             var nameText = new TextBlock
             {
                 Text = BreakableName(ShortName(model.SlotName(s))),
@@ -4847,12 +4887,13 @@ namespace Gekko
                 Foreground = on ? TotalBrush : MutedBrush,
                 TextWrapping = TextWrapping.Wrap,          // at the break points of BreakableName; a part too long for a line is broken too
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = NameMaxWidth,
-                LineStackingStrategy = LineStackingStrategy.BlockLineHeight
+                LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+                Margin = new Thickness(0, 0, 0, 3)
             };
             nameText.LineHeight = Math.Ceiling(nameText.FontSize * 1.3);
             nameText.MaxHeight = nameText.LineHeight * MaxNameLines;  // more lines: cut, the last one ends with "..."
-            lines.Children.Add(nameText);
+
+            var lines = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             string info = model.SlotInfo(s);
             if (!string.IsNullOrEmpty(info))
             {
@@ -4898,18 +4939,30 @@ namespace Gekko
             TextBlock hideLink = Link(on ? "hide" : "show", hideTip, hideWorks ? LinkBrush : MutedBrush,
                                       () => HideClicked?.Invoke(slot));
             hideLink.HorizontalAlignment = HorizontalAlignment.Center;
-            hideLink.Margin = new Thickness(0, 5, 0, 0);
-            var left = new StackPanel { Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Top };
+            hideLink.Margin = new Thickness(0, 2, 0, 0);
+            var left = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             left.Children.Add(badge);
             left.Children.Add(hideLink);
 
+            // The box: the name on top (up to MaxNameLines lines), under it two columns, the badge and link on the
+            // left and the info lines on the right, with a fine grey line between them.
             var row = new StackPanel { Orientation = Orientation.Horizontal };
             row.Children.Add(left);
+            row.Children.Add(new Border { Width = 1, Background = SeparatorBrush, Margin = new Thickness(7, 1, 7, 1) });
             row.Children.Add(lines);
+
+            // The name wraps at the width of the columns (at least NameMinWidth), so a long name does not make the box
+            // wider than the others.
+            row.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            nameText.MaxWidth = Math.Max(NameMinWidth, row.DesiredSize.Width);
+
+            var content = new StackPanel();
+            content.Children.Add(nameText);
+            content.Children.Add(row);
 
             var tag = new Border
             {
-                Child = row,
+                Child = content,
                 Padding = new Thickness(6, 4, 8, 4),
                 CornerRadius = new CornerRadius(3),
                 BorderThickness = new Thickness(focused ? 2 : 1),
@@ -5074,7 +5127,7 @@ namespace Gekko
         Func<int, string> extraTip;
         int first;   // the first and last offset on the axis that are shown
         int last;
-        string message = "Click a number, an area or a bank in the diagram.";
+        string message = "Click a number, an area or a datafile in the diagram.";
 
         public HistogramView()
         {

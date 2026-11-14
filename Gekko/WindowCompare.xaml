@@ -2,13 +2,30 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:Gekko"
-        Title="Compare databanks"
+        Title="Compare datafiles"
         Height="800" Width="1320" MinHeight="640" MinWidth="1100"
         Top="20" Left="20"
         Loaded="Window_Loaded" Closing="Window_Closing"
         PreviewKeyDown="Window_PreviewKeyDown" KeyDown="Window_KeyDown">
 
     <Window.Resources>
+        <!-- All tooltips of the window wrap at MaxWidth, so long ones are several lines (text tooltips only: a tooltip
+             that is itself a control is shown as it is). "\n" in a tooltip text still starts a new line. -->
+        <Style TargetType="ToolTip">
+            <Setter Property="MaxWidth" Value="420"/>
+            <Setter Property="ContentTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding}" TextWrapping="Wrap"/>
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Right-click on a cell of the list (Name, Series, Full path): copy its text (CellCopy_Click) -->
+        <ContextMenu x:Key="CellCopyMenu" x:Shared="False">
+            <MenuItem Header="Copy" Click="CellCopy_Click"/>
+        </ContextMenu>
         <!-- The pressed button of the Folders | Datafiles switch and of the frequency buttons (white text on it) -->
         <SolidColorBrush x:Key="SelectedStateBrush" Color="#FF888888"/>
 
@@ -233,15 +250,15 @@
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <!-- Compare folders (data files inside) or databanks (series inside). Each keeps its own list.
-                 Folders is on the left, but the window starts in the Datafiles state. -->
+            <!-- Compare datafiles (series inside) or folders (datafiles inside). Each keeps its own list.
+                 Datafiles is on the left, and the window starts in the Datafiles state. -->
             <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                <RadioButton Name="FoldersStateButton" Content="Folders" Style="{StaticResource StateButtonStyle}"
-                             Tag="3,0,0,3" Checked="StateButton_Checked"
-                             ToolTip="Look at the data files in a folder, or compare them in 2 or 3 folders (and their subfolders)"/>
                 <RadioButton Name="DatafilesStateButton" Content="Datafiles" Style="{StaticResource StateButtonStyle}"
-                             Tag="0,3,3,0" Margin="-1,0,0,0" IsChecked="True" Checked="StateButton_Checked"
-                             ToolTip="Look at the series in a databank file, or compare them in 2 or 3 databank files"/>
+                             Tag="3,0,0,3" IsChecked="True" Checked="StateButton_Checked"
+                             ToolTip="Look at the series in a datafile, or compare them in 2 or 3 datafiles"/>
+                <RadioButton Name="FoldersStateButton" Content="Folders" Style="{StaticResource StateButtonStyle}"
+                             Tag="0,3,3,0" Margin="-1,0,0,0" Checked="StateButton_Checked"
+                             ToolTip="Look at the datafiles in a folder, or compare them in 2 or 3 folders (and their subfolders)"/>
                 <!-- The busy circle (see ShowBusy). It is drawn by a thread of its own, so it keeps turning while the
                      window is busy reading files or comparing. Empty (and invisible) otherwise. -->
                 <Border Name="BusyHost" Width="16" Height="16" Margin="14,0,0,0" VerticalAlignment="Center"
@@ -253,15 +270,15 @@
                 <TextBlock Name="StateInfoText" Visibility="Collapsed" VerticalAlignment="Center"
                            Foreground="#FF1F4E79" TextTrimming="CharacterEllipsis"/>
             </DockPanel>
-            <!-- [Refresh]: reads the databanks again from their files (RefreshButton_Click).
-                 [Resume]: the databanks or folders (for the state shown) from when the window was last closed; enabled
-                 while the list is empty (tooltip set in code, UpdateResumeButton). [Reset]: the window as if just opened. -->
+            <!-- [Resume]: the databanks or folders (for the state shown) from when the window was last closed; enabled
+                 while the list is empty (tooltip set in code, UpdateResumeButton).
+                 [Refresh]: reads the databanks again from their files (RefreshButton_Click). [Reset]: the window as if just opened. -->
             <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
-                <Button Name="RefreshButton" Content="Refresh" Style="{StaticResource RoundedSmallButtonStyle}"
-                        Height="20" Margin="0,0,6,0" Click="RefreshButton_Click"
-                        ToolTip="Read all databanks again from their files (Folders: compare the folders again), keeping the selection, period and filters"/>
                 <Button Name="ResumeButton" Content="Resume" Style="{StaticResource RoundedSmallButtonStyle}"
                         Height="20" Click="ResumeButton_Click" IsEnabled="False"/>
+                <Button Name="RefreshButton" Content="Refresh" Style="{StaticResource RoundedSmallButtonStyle}"
+                        Height="20" Margin="6,0,0,0" Click="RefreshButton_Click"
+                        ToolTip="Read all datafiles again from their files (Folders: compare the folders again), keeping the selection, period and filters"/>
                 <Button Name="ResetButton" Content="Reset" Style="{StaticResource RoundedSmallButtonStyle}"
                         Height="20" Margin="6,0,0,0" Click="ResetButton_Click"
                         ToolTip="Reset the window as if it had just been opened (the lists can be brought back with Resume)"/>
@@ -317,16 +334,23 @@
                         <GridViewColumn Width="180" Header="Name">
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
-                                    <TextBlock Text="{Binding Name}" Foreground="#FF1F4E79" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{Binding Name}" Foreground="#FF1F4E79" TextTrimming="CharacterEllipsis"
+                                               ContextMenu="{StaticResource CellCopyMenu}"/>
                                 </DataTemplate>
                             </GridViewColumn.CellTemplate>
                         </GridViewColumn>
                         <!-- "Series" for databanks (in the selected frequency, as in the diagram), "Files" for folders (set in code) -->
-                        <GridViewColumn x:Name="ContentsColumn" Width="70" Header="Series" DisplayMemberBinding="{Binding SeriesText}"/>
+                        <GridViewColumn x:Name="ContentsColumn" Width="70" Header="Series">
+                            <GridViewColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding SeriesText}" ContextMenu="{StaticResource CellCopyMenu}"/>
+                                </DataTemplate>
+                            </GridViewColumn.CellTemplate>
+                        </GridViewColumn>
                         <GridViewColumn Width="330" Header="Full path">
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
-                                    <TextBlock Text="{Binding PathText}">
+                                    <TextBlock Text="{Binding PathText}" ContextMenu="{StaticResource CellCopyMenu}">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">
                                                 <Style.Triggers>
@@ -439,7 +463,7 @@
                             </Grid.RowDefinitions>
 
                             <TextBlock Grid.Row="0" Name="PeriodLabel" Text="Period" Style="{StaticResource PanelLabelStyle}"
-                                       ToolTip="The period filter, in any frequency (e.g. 2010, 2010q3 or 2010m7). It applies to all frequencies, for databanks and folders. Clicking a histogram bar sets it too."/>
+                                       ToolTip="The period filter, in any frequency (e.g. 2010, 2010q3 or 2010m7). It applies to all frequencies, for datafiles and folders. Clicking a histogram bar sets it too."/>
                             <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal">
                                 <Grid Name="FromSpinner" Width="80" Height="18">
                                     <Grid.ColumnDefinitions>
@@ -506,15 +530,15 @@
                                 <RadioButton Name="SortAbsRadio" GroupName="SortChoice" Content="Abs" Margin="0,0,10,0"
                                              Checked="SortRadio_Checked"
                                              ToolTip="Sort by the largest absolute difference in the period, largest first (only differences that count by the thresholds)"/>
-                                <RadioButton Name="SortRelRadio" GroupName="SortChoice" Content="Rel. %" Margin="0,0,10,0"
+                                <RadioButton Name="SortRelRadio" GroupName="SortChoice" Content="%Rel" Margin="0,0,10,0"
                                              Checked="SortRadio_Checked"
                                              ToolTip="Sort by the largest relative difference in percent (% DIFF) in the period, largest first (only differences that count by the thresholds)"/>
-                                <RadioButton Name="SortRobustRadio" GroupName="SortChoice" Content="Rob. %"
+                                <RadioButton Name="SortRobustRadio" GroupName="SortChoice" Content="%Rob"
                                              Checked="SortRadio_Checked"
                                              ToolTip="Sort by the largest robust percent difference (% ROBUST: like Rel. %, but it does not blow up near zero) in the period, largest first (only differences that count by the thresholds)"/>
                             </StackPanel>
                             <TextBlock Name="SortHint" Style="{StaticResource HintStyle}" Margin="0,3,0,0" Visibility="Collapsed"
-                                       Text="With 3 banks: sorted by the first two banks of each series."/>
+                                       Text="Sorted by the first two datafiles"/>
                         </StackPanel>
 
                         <TextBlock Grid.Row="3" Text="Filter" Style="{StaticResource PanelLabelStyle}"/>
@@ -560,7 +584,7 @@
                         <TabControl Grid.Column="2" Name="CheckTabs" SelectionChanged="CheckTabs_SelectionChanged"
                                     Background="White" VerticalAlignment="Top">
                             <TabItem Header="Differences" Name="DifferencesCheckTab" Style="{StaticResource CheckTabStyle}"
-                                     ToolTip="Find series whose values differ between the banks">
+                                     ToolTip="Find series whose values differ between the datafiles">
                                 <StackPanel Margin="4,5,4,4">
                                     <!-- Three criteria, each with its own threshold. With several ticked, a difference must exceed
                                          all of them (CheckSettings.Exceeds). The box of an unticked criterion is greyed out. -->
@@ -575,7 +599,7 @@
                                                 <RowDefinition Height="Auto"/>
                                                 <RowDefinition Height="Auto"/>
                                             </Grid.RowDefinitions>
-                                            <CheckBox Grid.Row="0" Grid.Column="0" Name="DiffAbsCheck" Content="Absolute" IsChecked="True"
+                                            <CheckBox Grid.Row="0" Grid.Column="0" Name="DiffAbsCheck" Content="Absolute"
                                                       VerticalAlignment="Center" Margin="0,0,10,0"
                                                       Checked="ThresholdCheck_Changed" Unchecked="ThresholdCheck_Changed"
                                                       ToolTip="Count a difference only when its absolute size is more than this threshold"/>
@@ -596,7 +620,7 @@
                                             <CheckBox Grid.Row="2" Grid.Column="0" Name="DiffRobustCheck" Content="Robust (%)"
                                                       VerticalAlignment="Center" Margin="0,5,10,0"
                                                       Checked="ThresholdCheck_Changed" Unchecked="ThresholdCheck_Changed"
-                                                      ToolTip="Count a difference only when it is more than this threshold in percent, like Relative (%), but measured against the larger of bank (2)'s value and its recent size: the mean of its absolute values over the last few periods (the period included; CheckSettings.RobustWindow, 4 by default). It is the ordinary % except where the series dips to or crosses zero, where the ordinary % blows up. Tick Absolute too to ignore tiny differences on series that stay small. Also shown as % ROBUST in the Values tab. Datafiles only (not used for the folder summaries)."/>
+                                                      ToolTip="Count a difference only when it is more than this threshold in percent, like Relative (%), but measured against the larger of datafile (2)'s value and its recent size: the mean of its absolute values over the last few periods (the period included; CheckSettings.RobustWindow, 4 by default). It is the ordinary % except where the series dips to or crosses zero, where the ordinary % blows up. Tick Absolute too to ignore tiny differences on series that stay small. The Values tab shows it as % ROBUST (Show Robust). Datafiles only (not used for the folder summaries)."/>
                                             <TextBox Grid.Row="2" Grid.Column="1" Name="DiffRobustThresholdBox" Width="70" Height="20" Text="0"
                                                      VerticalContentAlignment="Center" Margin="0,5,0,0" TextChanged="EditBox_TextChanged" PreviewKeyDown="EditBox_PreviewKeyDown" LostKeyboardFocus="EditBox_LostKeyboardFocus"
                                                      IsEnabled="{Binding IsChecked, ElementName=DiffRobustCheck}"
@@ -612,7 +636,7 @@
                             <TabItem Header="Missings" Name="MissingsCheckTab" Style="{StaticResource CheckTabStyle}"
                                      ToolTip="Find series with missing values (M)">
                                 <TextBlock Margin="4,5,4,4" Style="{StaticResource HintStyle}"
-                                           Text="Series (or data files) with M (missing) in at least one of the banks/folders of the area. For a whole bank or folder (its box): M in that one."/>
+                                           Text="Series (or datafiles) with M (missing) in at least one of the datafiles/folders of the area. For a whole datafile or folder (its box): M in that one."/>
                             </TabItem>
                             <TabItem Header="Zeroes" Name="ZeroesCheckTab" Style="{StaticResource CheckTabStyle}"
                                      ToolTip="Find series with zeroes">
@@ -624,7 +648,7 @@
                                                  ToolTip="A value counts as zero when its absolute value is at most this (0: exactly zero)"/>
                                     </StackPanel>
                                     <TextBlock Style="{StaticResource HintStyle}" Margin="0,5,0,0"
-                                               Text="Series (or data files) with a zero (|value| ≤ threshold) in at least one of the banks/folders of the area. For a whole bank or folder: in that one."/>
+                                               Text="Series (or datafiles) with a zero (|value| ≤ threshold) in at least one of the datafiles/folders of the area. For a whole datafile or folder: in that one."/>
                                 </StackPanel>
                             </TabItem>
                         </TabControl>
@@ -725,9 +749,17 @@
                                            Foreground="#FF1F4E79" VerticalAlignment="Center"/>
                                 <TextBlock Name="LegendText" Grid.Column="3" Margin="16,0,8,0" Foreground="#FF888888"
                                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                <CheckBox Name="OnlyFoundCheck" Grid.Column="4" Content="Show +++"
-                                          VerticalAlignment="Center" ToolTip="Only the periods found by the current check"
-                                          Checked="OnlyFound_Changed" Unchecked="OnlyFound_Changed"/>
+                                <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <CheckBox Name="ShowRobustCheck" Content="Show Robust" IsChecked="True" Margin="0,0,12,0"
+                                              VerticalAlignment="Center"
+                                              ToolTip="Show the % ROBUST column next to % DIFF (two datafiles)"
+                                              Checked="OnlyFound_Changed" Unchecked="OnlyFound_Changed"/>
+                                    <CheckBox Name="OnlyFoundCheck" Content="Only +++"
+                                              VerticalAlignment="Center" ToolTip="Only the periods found by the current check"
+                                              Checked="OnlyFound_Changed" Unchecked="OnlyFound_Changed"/>
+                                    <Button Content="Copy" Style="{StaticResource RoundedSmallButtonStyle}" Margin="12,0,0,0"
+                                            Click="CopyValues_Click" ToolTip="Copy the text of this tab to the clipboard"/>
+                                </StackPanel>
                             </Grid>
                             <TextBox Grid.Row="2" Name="DevText" Style="{StaticResource MonoTextStyle}"
                                      TextWrapping="NoWrap" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"

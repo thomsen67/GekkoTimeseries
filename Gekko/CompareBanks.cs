@@ -59,7 +59,7 @@ namespace Gekko
     public sealed class CheckSettings
     {
         /// <summary>Differences, the absolute criterion: on/off and its threshold.</summary>
-        public bool DiffAbsOn { get; set; } = true;
+        public bool DiffAbsOn { get; set; }
         public double DiffAbsThreshold { get; set; }
 
         /// <summary>Differences, the relative criterion: on/off and its threshold in percent.</summary>
@@ -711,7 +711,7 @@ namespace Gekko
             return new AreaCounts { Total = Areas.TryGetValue(mask, out area) ? area.Series.Count : 0 };
         }
 
-        public string SlotWord => "bank";
+        public string SlotWord => "datafile";
         public string ItemWord => "series";
         public string FoundPhrase => "series " + CheckText.Phrase(Check);
         public string SlotName(int slot) => Banks[slot].Name;
@@ -725,14 +725,14 @@ namespace Gekko
 
         public string Summarize(int mask)
         {
-            return CompareEngine.DescribeArea(SlotCount, Active, mask, "bank") + ": " + DescribeCounts(AreaCountsOf(mask), ShowsFound(mask));
+            return CompareEngine.DescribeArea(SlotCount, Active, mask, "datafile") + ": " + DescribeCounts(AreaCountsOf(mask), ShowsFound(mask));
         }
 
         public string SummarizeWhole(int slot)
         {
             AreaCounts c = BankCounts != null && BankCounts[slot] != null ? BankCounts[slot] : new AreaCounts { Total = BankSeriesCount[slot] };
             bool shows = Check != CheckKind.Differences || ActiveCount > 1;
-            return "All of bank " + (slot + 1) + " (" + Banks[slot].Name + "): " + DescribeCounts(c, shows);
+            return "All of datafile " + (slot + 1) + " (" + Banks[slot].Name + "): " + DescribeCounts(c, shows);
         }
 
         /// <summary>E.g. "100 series, 17 that differ in 2000".</summary>
@@ -1148,7 +1148,7 @@ namespace Gekko
 
         public static string DescribeArea(VennResult r, int mask)
         {
-            return DescribeArea(r.SlotCount, r.Active, mask, "bank");
+            return DescribeArea(r.SlotCount, r.Active, mask, "datafile");
         }
 
         static string JoinWords(List<int> numbers, string conjunction)
@@ -1165,20 +1165,24 @@ namespace Gekko
         ///     -------------------------------------------------------------------
         ///     2003         6.0000         5.0000               1.0000       20.00         +++
         ///
-        /// A column per bank of the series ((1), (2), (3): the bank numbers); with two banks also ABS DIFF and % DIFF
-        /// ((1) compared to (2), as CheckSettings.Measure does it), and % ROBUST when the robust criterion is on in settings
+        /// A column per datafile of the series ((1), (2), (3): the datafile numbers); with two datafiles also ABS DIFF and
+        /// % DIFF ((1) compared to (2), as CheckSettings.Measure does it), and % ROBUST when showRobust
         /// (CheckSettings.RobustPct). Periods found by the check end with ValuesLayout.Mark.
+        /// sortBy (not None): the list is sorted, and the header ends with the value it was sorted by, e.g.
+        /// "SORT = -523.6426", starting where the marks start: the largest deviation in lo..hi with its sign
+        /// (MaxDeviation).
         /// onlyFound: only those periods. displayName (may be null: c.Name) heads the first column, which is
         /// firstColumnWidth wide (ValuesLayout.FirstColumnWidth) so that all series of the text line up.
         /// </summary>
         public static DeviationListing FormatComparison(SeriesComparison c, int lo, int hi, CheckKind check, int slotMask,
                                                         bool onlyFound, string displayName, int firstColumnWidth,
-                                                        CheckSettings settings = null)
+                                                        CheckSettings settings = null, bool showRobust = false,
+                                                        DeviationSort sortBy = DeviationSort.None)
         {
             var listing = new DeviationListing();
             int n = c.Series.Length;
             bool pair = n == 2;
-            bool robust = pair && settings != null && settings.DiffRobustOn;
+            bool robust = pair && settings != null && showRobust;
             double[] x1 = robust ? c.ValuesOnAxis(0) : null, x2 = robust ? c.ValuesOnAxis(1) : null;
             int first = Math.Max(firstColumnWidth, (displayName ?? c.Name).Length + ValuesLayout.NamePad);
 
@@ -1194,8 +1198,15 @@ namespace Gekko
                 if (robust) ValuesLayout.Append(sb, "% ROBUST", ValuesLayout.Robust, true);
             }
             string header = sb.ToString();
+            int ruleLength = header.Length;
+            if (sortBy != DeviationSort.None && settings != null)
+            {
+                double signed;
+                if (MaxDeviation(c, lo, hi, settings, sortBy, out signed) >= 0)
+                    header += new string(' ', ValuesLayout.MarkGap) + "SORT = " + FormatSortValue(signed, sortBy);
+            }
             listing.Lines.Add(header);
-            listing.Lines.Add(new string(ValuesLayout.RuleChar, header.Length));
+            listing.Lines.Add(new string(ValuesLayout.RuleChar, ruleLength));
 
             var values = new double[n];
             int last = Math.Min(hi, c.Deviates.Length - 1);
@@ -1228,14 +1239,18 @@ namespace Gekko
         }
 
         /// <summary>
-        /// The largest deviation of a series over the offsets lo..hi, for sorting: its first two banks ((1) compared to
-        /// (2); with 3 banks, the third is left out), measured as 'by' says: absolute, relative % (CheckSettings.Measure)
-        /// or robust % (CheckSettings.RobustMeasure). Only periods that count as differences (Deviates, by the current
+        /// The largest deviation of a series over the offsets lo..hi, for sorting: its first two datafiles ((1) compared
+        /// to (2); with 3 datafiles, the third is left out), measured as 'by' says: absolute, relative % (CheckSettings.
+        /// Measure) or robust % (CheckSettings.RobustMeasure). Per period the size of the deviation is taken, and the
+        /// largest over the periods decides the order. Only periods that count as differences (Deviates, by the current
         /// thresholds) are looked at, so differences that the thresholds ignore do not move a series up. 0 when there
-        /// are none; -1 for a series in one bank only (nothing to compare: sorted last).
+        /// are none; -1 for a series in one datafile only (nothing to compare: sorted last).
+        /// signed: that largest deviation with its sign, as the Values tab shows it (ABS DIFF, % DIFF or % ROBUST of
+        /// that period); NaN for M against a number; 0 when there are none.
         /// </summary>
-        public static double MaxDeviation(SeriesComparison c, int lo, int hi, CheckSettings settings, DeviationSort by)
+        public static double MaxDeviation(SeriesComparison c, int lo, int hi, CheckSettings settings, DeviationSort by, out double signed)
         {
+            signed = 0;
             if (c.Series.Length < 2) return -1;
             double max = 0;
             bool robust = by == DeviationSort.Robust;
@@ -1244,18 +1259,41 @@ namespace Gekko
             for (int k = Math.Max(lo, 0); k <= last; k++)
             {
                 if (!c.Deviates[k]) continue;
-                double d;
-                if (robust) d = settings.RobustMeasure(x1, x2, k);
+                double d, withSign;
+                if (robust)
+                {
+                    d = settings.RobustMeasure(x1, x2, k);
+                    withSign = settings.RobustPct(x1, x2, k);
+                }
                 else
                 {
-                    double abs, rel;
+                    double abs, rel, varDelta, varPch;
                     CheckSettings.Measure(c.Value(0, k), c.Value(1, k), out abs, out rel);
+                    Program.CompareTwoValues(out varDelta, out varPch, false, c.Value(0, k), c.Value(1, k));
                     d = by == DeviationSort.Rel ? rel : abs;
+                    withSign = by == DeviationSort.Rel ? varPch : varDelta;
                 }
-                if (d > max) max = d;
+                if (d > max)
+                {
+                    max = d;
+                    signed = withSign;
+                }
                 if (double.IsPositiveInfinity(max)) break;
             }
             return max;
+        }
+
+        public static double MaxDeviation(SeriesComparison c, int lo, int hi, CheckSettings settings, DeviationSort by)
+        {
+            double signed;
+            return MaxDeviation(c, lo, hi, settings, by, out signed);
+        }
+
+        /// <summary>The SORT value in the Values tab: as ABS DIFF, or as a % (% DIFF, % ROBUST) with a % sign.</summary>
+        static string FormatSortValue(double v, DeviationSort by)
+        {
+            if (by == DeviationSort.Abs) return G.levelFormatOld(v, ValuesLayout.Abs.Width).Trim();
+            return G.pchFormatOld(v, ValuesLayout.Pct.Width).Trim() + "%";
         }
 
         /// <summary>
