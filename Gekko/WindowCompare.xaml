@@ -272,16 +272,13 @@
             </DockPanel>
             <!-- [Resume]: the databanks or folders (for the state shown) from when the window was last closed; enabled
                  while the list is empty (tooltip set in code, UpdateResumeButton).
-                 [Refresh]: reads the databanks again from their files (RefreshButton_Click). [Reset]: the window as if just opened. -->
+                 [Refresh]: reads the databanks again from their files (RefreshButton_Click). -->
             <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
                 <Button Name="ResumeButton" Content="Resume" Style="{StaticResource RoundedSmallButtonStyle}"
                         Height="20" Click="ResumeButton_Click" IsEnabled="False"/>
                 <Button Name="RefreshButton" Content="Refresh" Style="{StaticResource RoundedSmallButtonStyle}"
                         Height="20" Margin="6,0,0,0" Click="RefreshButton_Click"
                         ToolTip="Read all datafiles again from their files (Folders: compare the folders again), keeping the selection, period and filters"/>
-                <Button Name="ResetButton" Content="Reset" Style="{StaticResource RoundedSmallButtonStyle}"
-                        Height="20" Margin="6,0,0,0" Click="ResetButton_Click"
-                        ToolTip="Reset the window as if it had just been opened (the lists can be brought back with Resume)"/>
             </StackPanel>
         </Grid>
 
@@ -395,7 +392,7 @@
 
         <Grid Grid.Row="4">
             <Grid.RowDefinitions>
-                <RowDefinition x:Name="VennRow" Height="1.25*" MinHeight="200"/>
+                <RowDefinition x:Name="VennRow" Height="1.25*" MinHeight="120"/>  <!-- = WindowCompare.VennRowMinHeight -->
                 <RowDefinition x:Name="VennSplitterRow" Height="6"/>
                 <!-- Restoring CompareWindowSplitterDistance2 sets this row's share -->
                 <RowDefinition x:Name="DetailsRow" Height="*" MinHeight="150"/>
@@ -411,7 +408,7 @@
 
                 <!-- The diagram -->
                 <Border Grid.Column="0" BorderBrush="#FFD5D5D5" BorderThickness="1" CornerRadius="4" Background="White">
-                    <local:VennView x:Name="Venn" Margin="8"/>
+                    <local:VennView x:Name="Venn" Margin="8" SizeChanged="Venn_SizeChanged"/>
                 </Border>
 
                 <!-- Two columns: compare mode, period and filter on the left, the check on the right. Scrolls when the
@@ -419,7 +416,7 @@
                 <Border Grid.Column="2" Name="ControlsPanel" BorderBrush="#FFD5D5D5" BorderThickness="1" CornerRadius="4"
                         Background="#FFFAFAFA" Width="580">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
-                    <Grid Margin="10,8" VerticalAlignment="Top">
+                    <Grid Name="ControlsGrid" Margin="10,8" VerticalAlignment="Top" SizeChanged="ControlsGrid_SizeChanged">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="14"/>
@@ -459,13 +456,12 @@
                             </Grid.ColumnDefinitions>
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
 
                             <TextBlock Grid.Row="0" Name="PeriodLabel" Text="Period" Style="{StaticResource PanelLabelStyle}"
                                        ToolTip="The period filter, in any frequency (e.g. 2010, 2010q3 or 2010m7). It applies to all frequencies, for datafiles and folders. Clicking a histogram bar sets it too."/>
-                            <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal">
-                                <Grid Name="FromSpinner" Width="80" Height="18">
+                            <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,10">
+                                <Grid Name="FromSpinner" Width="70" Height="18">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="14"/>
@@ -489,7 +485,7 @@
                                     </RepeatButton>
                                 </Grid>
                                 <TextBlock Text="to" Foreground="#FF444444" VerticalAlignment="Center" Margin="6,0,6,0"/>
-                                <Grid Name="ToSpinner" Width="80" Height="18">
+                                <Grid Name="ToSpinner" Width="70" Height="18">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="14"/>
@@ -512,12 +508,11 @@
                                         <Path Data="M0,0 L6,0 L3,3.5 Z" Fill="#FF555555"/>
                                     </RepeatButton>
                                 </Grid>
+                                <Button Name="WholePeriodButton" Content="All"
+                                        Style="{StaticResource RoundedSmallButtonStyle}" VerticalAlignment="Center"
+                                        Margin="8,0,0,0" Click="WholePeriod_Click"
+                                        ToolTip="Remove the period filter: all periods"/>
                             </StackPanel>
-
-                            <Button Grid.Row="1" Grid.Column="1" Name="WholePeriodButton" Content="Whole period"
-                                    Style="{StaticResource RoundedSmallButtonStyle}" HorizontalAlignment="Left"
-                                    Margin="0,6,0,10" Click="WholePeriod_Click"
-                                    ToolTip="Remove the period filter: all periods"/>
                         </Grid>
 
                         <!-- Datafiles, two or more banks: the order of the Names and Values tabs. None: by name. Otherwise by
@@ -569,13 +564,13 @@
                                               ToolTipService.ShowOnDisabled="True"
                                               ToolTip="Only compare the series named in the list file (one name per line). Untick to compare all series again; the list stays loaded."/>
                                     <Button Content="Open" Style="{StaticResource RoundedSmallButtonStyle}" Padding="8,0" Margin="10,0,0,0"
-                                            Click="FileListOpen_Click" ToolTip="Choose a text file with series names, one per line"/>
+                                            Click="FileListOpen_Click" ToolTip="Choose a text file with series names, one per line (or drop a list file on this row)"/>
                                     <Button Content="Recent" Style="{StaticResource RoundedSmallButtonStyle}" Padding="8,0" Margin="6,0,0,0"
                                             Click="FileListRecent_Click" ToolTip="Load one of the most recently used list files"/>
                                 </StackPanel>
-                                <TextBlock Name="FileListText" Style="{StaticResource HintStyle}"
-                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,4,0,0"
-                                           Text="No list loaded: open one, or drop a list file here"/>
+                                <!-- Only while a list is loaded: its file name and number of names (UpdateFileListControls) -->
+                                <TextBlock Name="FileListText" Style="{StaticResource HintStyle}" Visibility="Collapsed"
+                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,4,0,0"/>
                             </StackPanel>
                         </Border>
 

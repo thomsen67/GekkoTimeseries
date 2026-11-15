@@ -1540,6 +1540,24 @@ namespace Gekko
             P p = new P();
             string tsdxFile = null; string tempTsdxPath = null;
             int NaNCounter = 0;
+
+            string ext = System.IO.Path.GetExtension(path);
+
+            //See also #sa8afd3jlksadd
+            if (G.Equal(ext, ".csv")) oRead.Type = EDataFormat.Csv; //handle cols?
+            else if (G.Equal(ext, ".prn")) oRead.Type = EDataFormat.Prn;
+            else if (G.Equal(ext, ".sdf")) oRead.Type = EDataFormat.Sdf;
+            else if (G.Equal(ext, ".tsd")) oRead.Type = EDataFormat.Tsd;
+            else if (G.Equal(ext, ".gbk")) oRead.Type = EDataFormat.Gbk;
+            else if (G.Equal(ext, ".tsp")) oRead.Type = EDataFormat.Tsp;
+            else if (G.Equal(ext, ".xls")) oRead.Type = EDataFormat.Xls;
+            else if (G.Equal(ext, ".xlsx")) oRead.Type = EDataFormat.Xlsx;
+            else if (G.Equal(ext, ".gdx")) oRead.Type = EDataFormat.Gdx;
+            else if (G.Equal(ext, ".px")) oRead.Type = EDataFormat.Px;
+            else if (G.Equal(ext, ".flat")) oRead.Type = EDataFormat.Flat;
+            else if (G.Equal(ext, ".parquet")) oRead.Type = EDataFormat.Parquet;
+            else throw new GekkoException("Datafile type " + ext + " not supported");
+
             Databank databank = Program.GetDatabankFromFile(offset, oRead, readInfo, path, path, path, oRead.dateformat, oRead.datetype, oRead.bankName, p, ref tsdxFile, ref tempTsdxPath, ref NaNCounter);
             return databank;
         }

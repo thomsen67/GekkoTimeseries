@@ -595,11 +595,11 @@ namespace Gekko
                     if (this.Get(i).IsTime())
                     {
                         EFreq gekkoTimeFreq = this.Get(i).GetTime().freq;
-                        if (this.HasTime() && gekkoTimeFreq != EFreq.Age) new Error("Only 1 time element allowed for DName");
+                        if (this.HasTime() && gekkoTimeFreq != EFreq.Age) new Error("Only 1 time element allowed in variable name");
                         this.timePosition = i;
                         if (this.GetFreq() != gekkoTimeFreq && Globals.freqNormal.ContainsKey(this.GetFreq()) && Globals.freqNormal.ContainsKey(gekkoTimeFreq))
                         {
-                            new Error("Frequency mismatch in DName");
+                            new Error("Frequency mismatch in variable name");
                         }
                     }
                 }

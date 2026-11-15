@@ -472,6 +472,63 @@ namespace Gekko
             // The saved height is for 3 circles; shrink it if the window starts out comparing 2.
             UpdateLayout();
             if (Model != null) FitVennRow(Model.SlotCount);
+            FitVennRowToWidth();
+        }
+
+        /// <summary>
+        /// When the circles are as big as the width allows, a taller diagram row only adds empty space above and below
+        /// them: the row then shrinks to the diagram's height plus a little air (VennView.HeightFor), and the tabs below
+        /// get the rest. Never below what the controls to the right need (so they do not start to scroll), and never
+        /// taller: a smaller row just gives smaller circles. Done when the window loads, when the number of circles
+        /// changes, when the diagram gets narrower or wider, and when the controls get shorter (e.g. a hint line goes);
+        /// not when the splitter is dragged (that is the user's).
+        /// </summary>
+        void FitVennRowToWidth()
+        {
+            if (diagramHidden || Model == null || Venn.ActualWidth <= 0 || VennRow.ActualHeight <= 0) return;
+            UpdateLayout();
+            int slots = Model.SlotCount == 3 ? 3 : 2;
+            double venn = Venn.HeightFor(Venn.ActualWidth, slots) + Venn.Margin.Top + Venn.Margin.Bottom + 2;  // + the border
+            // What the controls take as laid out now (their own height plus margins), + the panel's border.
+            double controls = ControlsGrid.ActualHeight + ControlsGrid.Margin.Top + ControlsGrid.Margin.Bottom + 2;
+            double target = Math.Max(VennRow.MinHeight, Math.Max(venn, controls));
+            if (DebugVennFit)
+                SetStatus("Diagram row " + VennRow.ActualHeight.ToString("0", Inv) + ": the diagram needs " + venn.ToString("0", Inv)
+                          + ", the controls " + controls.ToString("0", Inv) + ", the minimum is " + VennRow.MinHeight.ToString("0", Inv) + ".");
+            if (VennRow.ActualHeight <= target + 1) return;
+
+            double total = VennRow.ActualHeight + DetailsRow.ActualHeight;
+            if (total - target <= DetailsRow.MinHeight) return;
+            VennRow.Height = new GridLength(target, GridUnitType.Star);
+            DetailsRow.Height = new GridLength(total - target, GridUnitType.Star);
+        }
+
+        double lastVennWidth;
+
+        /// <summary>
+        /// The smallest the diagram row can be (also when dragging the splitter; the XAML has the same number). Low, so that the row can fit small
+        /// diagrams (one or two circles in a narrow window) without empty space; the circles never get smaller than a
+        /// radius of 40 anyway.
+        /// </summary>
+        public const double VennRowMinHeight = 120;
+
+        /// <summary>Shows in the status line what decides the diagram row's height (FitVennRowToWidth). For testing.</summary>
+        static readonly bool DebugVennFit = false;  // set to false when done
+
+        /// <summary>The controls got shorter or taller (a hint line shown or hidden): fit the diagram row again.</summary>
+        void ControlsGrid_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            if (!ready || !e.HeightChanged) return;
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(FitVennRowToWidth));
+        }
+
+        /// <summary>The diagram got narrower or wider (the window, or the controls shown or hidden): fit its row again.</summary>
+        void Venn_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            if (!e.WidthChanged || Math.Abs(e.NewSize.Width - lastVennWidth) < 1) return;
+            lastVennWidth = e.NewSize.Width;
+            if (!ready) return;
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(FitVennRowToWidth));
         }
 
         /// <summary>
@@ -496,6 +553,7 @@ namespace Gekko
                 DetailsRow.Height = new GridLength(total - venn, GridUnitType.Star);
             }
             layoutSlots = slots;
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(FitVennRowToWidth));
         }
 
         void Window_Closing(object sender, CancelEventArgs e)
@@ -887,7 +945,7 @@ namespace Gekko
             if (paths.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase)) > 0) SaveRecent(kind, paths);
         }
 
-        // ---------------------------------------------------------------- Resume and Reset
+        // ---------------------------------------------------------------- Resume
 
         // What was in the lists when the window was last closed, for [Resume] (in the user setting CompareResume):
         //   "3|D>c:\a.gbk|D>c:\b.gbk|F>c:\folder1"
@@ -918,7 +976,7 @@ namespace Gekko
         }
 
         /// <summary>
-        /// Called when the window closes (and before Reset). The Datafiles list is not saved while folders are selected
+        /// Called when the window closes. The Datafiles list is not saved while folders are selected
         /// (its rows are then copies of a file in the folders, not databanks of the user's own).
         /// </summary>
         void SaveResume()
@@ -1007,7 +1065,7 @@ namespace Gekko
                 ? "Load the " + what + " that were in the list when the window was last closed (none saved yet)"
                 : "Load the " + what + " that were in the list when the window was last closed, comparing the first "
                   + (info.Compare3 ? "3" : "2") + ":\n" + string.Join("\n", paths.Select((p, i) => (i + 1) + ". " + p))
-                  + (can ? "" : banks.Count > 0 ? "\n\n(Only while the list is empty: use Reset first.)"
+                  + (can ? "" : banks.Count > 0 ? "\n\n(Only while the list is empty.)"
                                                 : "\n\n(Not while folders are selected.)");
             ToolTipService.SetShowOnDisabled(ResumeButton, true);
         }
@@ -1031,25 +1089,6 @@ namespace Gekko
             else AddFiles(found.ToArray(), 0);
             if (missing.Count > 0) SetStatus(StatusText.Text + " Not found any more: " + string.Join(", ", missing) + ".");
             UpdateResumeButton();
-        }
-
-        /// <summary>
-        /// [Reset]: the window as if it had just been opened. A new window replaces this one, at the same place (the
-        /// layout is saved first, so the new one starts from it, like a window opened anew). Closing this one saves
-        /// the lists for [Resume], so the new window can bring them back.
-        /// If Gekko keeps a reference to the open compare window somewhere, point it to 'fresh' here.
-        /// </summary>
-        void ResetButton_Click(object sender, RoutedEventArgs e)
-        {
-            if (busy) return;
-            SaveLayout();
-            SaveResume();
-            var fresh = new WindowCompare();
-            if (Owner != null && Owner.IsLoaded) fresh.Owner = Owner;
-            if (WindowState == WindowState.Maximized) fresh.WindowState = WindowState.Maximized;
-            fresh.Show();
-            Close();
-            fresh.Activate();
         }
 
         static bool IsIn(ObservableCollection<BankItem> list, string path)
@@ -1383,14 +1422,19 @@ namespace Gekko
             FileListCheck.IsEnabled = fileListNames != null;
             if (fileListNames == null)
             {
-                FileListText.Text = "No list loaded: open one, or drop a list file here";
+                // No line under the row while no list is loaded; the hint is in the row's tooltip.
+                FileListText.Visibility = Visibility.Collapsed;
+                FileListText.Text = "";
                 FileListText.ToolTip = null;
+                FileListDrop.ToolTip = "No list loaded: open one with Open or Recent, or drop a list file on this row";
             }
             else
             {
+                FileListText.Visibility = Visibility.Visible;
                 FileListText.Text = System.IO.Path.GetFileName(fileListPath) + " (" + fileListNames.Count.ToString(Inv)
                                     + (fileListNames.Count == 1 ? " name)" : " names)");
                 FileListText.ToolTip = fileListPath;
+                FileListDrop.ToolTip = "List file: " + fileListPath + "\n(drop another list file on this row to replace it)";
             }
         }
 
@@ -4089,7 +4133,7 @@ namespace Gekko
                 DiagramArea.Visibility = Visibility.Visible;
                 VennSplitter.Visibility = Visibility.Visible;
                 VennRow.Height = savedVennHeight;
-                VennRow.MinHeight = 200;
+                VennRow.MinHeight = VennRowMinHeight;
                 VennSplitterRow.Height = new GridLength(6);
                 // "first 2" / "first 3" may have changed while the diagram was hidden.
                 UpdateLayout();
@@ -4800,8 +4844,9 @@ namespace Gekko
         const double H3 = 0.288675;  // 1 / (2 * sqrt 3)
         const double T3 = 0.577350;  // 1 / sqrt 3
 
-        // Room for the caption below. The room for the boxes on the left and right (sideMargin) follows the widest box.
-        const double TopMargin = 4, BottomMargin = 20;
+        // A little air above and below the circles (the caption below them is switched off, so it needs no room).
+        // The room for the boxes on the left and right (sideMargin) follows the widest box.
+        const double TopMargin = 4, BottomMargin = 4;
         const double DefaultSideMargin = 200;
 
         /// <summary>
@@ -4920,6 +4965,16 @@ namespace Gekko
             int keep = maxLength - 3;
             int head = (keep + 1) / 2;
             return name.Substring(0, head) + "..." + name.Substring(name.Length - (keep - head));
+        }
+
+        /// <summary>
+        /// The height the diagram needs at this width when the circles are as big as the width allows (as RadiusFor
+        /// computes it, with the room the boxes took in the last drawing), with its top and bottom margins.
+        /// </summary>
+        public double HeightFor(double width, int slotCount)
+        {
+            double r = Math.Max(40, Math.Min((width - 2 * sideMargin) / 3.0, 200));
+            return (YMax(slotCount) - YMin) * r + TopMargin + BottomMargin;
         }
 
         /// <summary>Vertical room that the bottom (third) circle adds to the diagram, for a given radius.</summary>

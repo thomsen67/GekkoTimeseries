@@ -6972,6 +6972,8 @@ namespace Gekko
 
                     bool isTo = false; if (this.readTo != null) isTo = true;
                     oRead.FileName = this.fileName;
+
+                    //See also #sa8afd3jlksadd
                     if (G.Equal(this.opt_csv, "yes")) oRead.Type = EDataFormat.Csv;
                     if (G.Equal(this.opt_prn, "yes")) oRead.Type = EDataFormat.Prn;
                     if (G.Equal(this.opt_sdf, "yes")) oRead.Type = EDataFormat.Sdf;
@@ -8340,6 +8342,7 @@ namespace Gekko
                     oRead.openFileNames.Add(temp);
                 }
 
+                //See also #sa8afd3jlksadd
                 if (this.opt_csv == "yes") oRead.Type = EDataFormat.Csv;
                 if (this.opt_prn == "yes") oRead.Type = EDataFormat.Prn;
                 if (this.opt_pcim == "yes") oRead.Type = EDataFormat.Pcim;
