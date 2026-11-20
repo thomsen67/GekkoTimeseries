@@ -26020,6 +26020,42 @@ print(df2)
         }
 
         [TestMethod]
+        public void _Test_balance3()
+        {
+            //Testing bad input like missing values
+            //Such bad input must fail fast
+            List<string> rows = new List<string>() { "a", "b", "c" };
+            List<string> cols = new List<string>() { "a", "b", "c", "d" };
+            double deltaHere2 = 0.0000001d;
+            for (int i = 0; i < 1; i++)
+            {
+                I("reset;");
+                I("time 2001 2001;");
+                I("#rownames = " + Stringlist.GetListWithCommas(rows) + ";");
+                I("#colnames = " + Stringlist.GetListWithCommas(cols) + ";");
+                I("io = series(2);");
+                I("io[a,a] = -1;"); I("io[a,b] = 2;"); I("io[a,c] = 3;"); I("io[a,d] = 1;");
+                I("io[b,a] = 4;"); I("io[b,b] = 5;"); I("io[b,c] = 6;"); I("io[b,d] = 1;");
+                I("io[c,a] = 7;"); I("io[c,b] = 8;"); I("io[c,c] = 9;"); I("io[c,d] = 1;");
+                I("rowsum = series(1);");
+                I("rowsum[a]= 9;"); I("rowsum[b]= 15;"); I("rowsum[c]= 26;");
+                I("colsum = series(1);");
+                I("colsum[a]= 10;"); I("colsum[b]= 16;"); I("colsum[c]= 20;"); I("colsum[d]= 4;");
+                if (i == 0)
+                {
+                    Globals.unitTestScreenOutput.Clear();
+                    I("rowsum[b] = m();");
+                    FAIL("io1a_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras',  %tol = 0.0000000000000001));");
+                    Assert.IsTrue(Globals.unitTestScreenOutput.ToString().Contains("Input cell [" + si + "," + sj + "] has a missing value in period"));
+                }
+                I("io1a_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras',  %tol = 0.0000000000000001));");
+                if (i == 0) Assert.AreEqual(-0.65964417, (O.GetIVariableFromString("io1a_gras[a,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2001, 1)), deltaHere2);
+            }
+
+            
+        }
+
+        [TestMethod]
         public void _Test_balance1()
         {
             //TODO: handle pure == 0d.         
@@ -26119,7 +26155,7 @@ print(df2)
             //  retp(X) ;
             //endp ;
 
-            for (int ii = 0; ii < 3; ii++)
+            for (int ii = 0; ii < 3; ii++) //different matrices
             {
                 double deltaHere = 0.0001d;  //!! adjust this if convergence criteria change!!
                 int year = 2020;
@@ -26133,6 +26169,7 @@ print(df2)
                 I("#colnames = " + Stringlist.GetListWithCommas(cols) + ";");
                 if (ii == 0)
                 {
+                    //All cells positive
                     I("io[a,a] = 10;"); I("io[a,b] = 20;"); I("io[a,c] = 30;"); I("io[a,d] = 7;");
                     I("io[b,a] = 50;"); I("io[b,b] = 60;"); I("io[b,c] = 70;"); I("io[b,d] = 17;");
                     I("io[c,a] = 90;"); I("io[c,b] = 80;"); I("io[c,c] = 70;"); I("io[c,d] = 27;");
@@ -26143,7 +26180,7 @@ print(df2)
                 }
                 else if (ii == 1)
                 {
-                    //Just 1 negative
+                    //Just 1 cell negative
                     I("io[a,a] = -1;"); I("io[a,b] = 2;"); I("io[a,c] = 3;"); I("io[a,d] = 1;");
                     I("io[b,a] = 4;"); I("io[b,b] = 5;"); I("io[b,c] = 6;"); I("io[b,d] = 1;");
                     I("io[c,a] = 7;"); I("io[c,b] = 8;"); I("io[c,c] = 9;"); I("io[c,d] = 1;");
@@ -26157,7 +26194,7 @@ print(df2)
                 }
                 else if (ii == 2)
                 {
-                    //Very sick                    
+                    //Very sick cells                   
                     I("io[a,a] = -1;"); I("io[a,b] = 2;"); I("io[a,c] = 0;"); I("io[a,d] = 5;");
                     I("io[b,a] = -3;"); I("io[b,b] = -5;"); I("io[b,c] = 6;"); I("io[b,d] = 0;");
                     I("io[c,a] = -2;"); I("io[c,b] = 3;"); I("io[c,c] = -5;"); I("io[c,d] = 4;");

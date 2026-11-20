@@ -640,7 +640,7 @@ namespace Gekko
             }
         }
 
-        public static void InitEndoLaggedOrExo(int[] extraWritebackPointers, int[] lagPointers, int[] endoPointers, int[] isDJZvarPointers, double[,] a, int tInt, ref GekkoTime t, ref GekkoTime tStart, ref GekkoTime tEnd, int i, ref double val, Series ts, string variable, int yy, YesNoNull isStaticLocalOption)
+        public static void InitEndoLaggedOrExo(int[] extraWritebackPointers, int[] lagPointers, int[] endoPointers, int[] isDJZvarPointers, double[,] a, int tInt, ref GekkoTime t, ref GekkoTime tStart, ref GekkoTime tEnd, int i, ref double val, Series ts, string variable, int yy, EYesNoNull isStaticLocalOption)
         {
             //not a nolag-endogenous or lead-endogenous, so lagged endo or exogenous (may in principle be leaded exogenous)
             //these are just copied into b[] raw
@@ -1820,14 +1820,14 @@ namespace Gekko
 
         
         //See #98745239543
-        private static bool CheckYesNoNullLogic(YesNoNull localOption, bool globalOption)
+        private static bool CheckYesNoNullLogic(EYesNoNull localOption, bool globalOption)
         {
             //                  global yes        global no
             //  ----------------------------------------------
             // local yes        true              true
             // local no         false             false
             // null             true              false
-            return (globalOption && localOption != YesNoNull.No) || (!globalOption && localOption == YesNoNull.Yes);
+            return (globalOption && localOption != EYesNoNull.No) || (!globalOption && localOption == EYesNoNull.Yes);
         }
 
         private static ECompiledModelType GetModelTypeFromOptions(SimOptions so)

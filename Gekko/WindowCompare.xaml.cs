@@ -601,7 +601,37 @@ namespace Gekko
         void StateButton_Checked(object sender, RoutedEventArgs e)
         {
             if (!ready || busy) return;
-            SwitchState(ReferenceEquals(sender, FoldersStateButton) ? CompareState.Folders : CompareState.Datafiles);
+            bool folders = ReferenceEquals(sender, FoldersStateButton);
+            if (folders) ShowExperimentalNote();
+            else HideExperimentalNote();
+            SwitchState(folders ? CompareState.Folders : CompareState.Datafiles);
+        }
+
+        DispatcherTimer experimentalNoteTimer;
+
+        /// <summary>
+        /// The yellow "Folders mode is experimental" note right of the Datafiles|Folders buttons, for 5 seconds (clicking
+        /// Folders again starts the 5 seconds anew). It is placed just right of the busy circle, so that stays visible.
+        /// </summary>
+        void ShowExperimentalNote()
+        {
+            var row = (UIElement)ExperimentalNote.Parent;
+            Point right = BusyHost.TranslatePoint(new Point(BusyHost.ActualWidth, 0), row);
+            ExperimentalNote.Margin = new Thickness(right.X + 10, 0, 0, 0);
+            ExperimentalNote.Visibility = Visibility.Visible;
+            if (experimentalNoteTimer == null)
+            {
+                experimentalNoteTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+                experimentalNoteTimer.Tick += (s, e) => HideExperimentalNote();
+            }
+            experimentalNoteTimer.Stop();
+            experimentalNoteTimer.Start();
+        }
+
+        void HideExperimentalNote()
+        {
+            experimentalNoteTimer?.Stop();
+            ExperimentalNote.Visibility = Visibility.Collapsed;
         }
 
         /// <summary>
@@ -3410,7 +3440,7 @@ namespace Gekko
         void Plot(List<string> names, string from, string to, EFreq? freq)
         {
             string list = string.Join(", ", names.Take(10)) + (names.Count > 10 ? ", ... (" + names.Count + " in all)" : "");
-            SetStatus("Plot " + list + " " + (from ?? "?") + "–" + (to ?? "?") + ": not wired up yet (WindowCompare.Plot).");
+            SetStatus("NOTE: Plot " + list + " " + (from ?? "?") + "–" + (to ?? "?") + ": --> not implemented up yet."); //(WindowCompare.Plot)
         }
 
         /// <summary>

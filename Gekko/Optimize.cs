@@ -19,6 +19,7 @@ namespace Gekko
         public int rasGrasMinIterations = 0;
         public string hack = null;
         public double epsilon = 0.0001d; //for hack 
+        public bool strictExistence = false; //non-strict as default
     }
 
     public enum EOptimizeType
@@ -35,10 +36,10 @@ namespace Gekko
     }
 
     class Optimize
-    {        
+    {
 
         public static IVariable Optimize1(GekkoTime t1, GekkoTime t2, IVariable input, IVariable rowSums, IVariable colSums, IVariable rowNames, IVariable colNames, IVariable other)
-        {            
+        {
             Series adjusted = input.DeepClone(0, null, null) as Series;
             if (adjusted == null) new Error("Expected series input as first argument");
             if (adjusted.dimensions == 0) new Error("Expected array-series as first argument");
@@ -60,7 +61,7 @@ namespace Gekko
                 //Options                
                 if (other.Type() == EVariableType.Map)
                 {
-                    
+
                     Map options_map = other as Map;
                     //Type can be 'fast', 
 
@@ -77,7 +78,7 @@ namespace Gekko
                             else if (G.Equal(s, "sqrel")) o.type = EOptimizeType.SqRel;
                             else if (G.Equal(s, "distdif")) o.type = EOptimizeType.DistDif;
                             else if (G.Equal(s, "distrel")) o.type = EOptimizeType.DistRel;
-                            else new Error("Expected type 'default', 'entropy', 'sqdif', 'sqrel', 'distdif' or 'distrel'");
+                            else new Error("Expected type 'ras', 'gras', 'entropy', 'entropy2003', 'sqdif', 'sqrel', 'distdif' or 'distrel'");
                         }
                         else if (G.Equal(kvp.Key, "#constraints"))
                         {
@@ -106,12 +107,18 @@ namespace Gekko
                         else if (G.Equal(kvp.Key, "%itermax"))
                         {
                             o.rasGrasMaxIterations = O.ConvertToInt(kvp.Value);
-                        }                        
+                        }
+                        else if (G.Equal(kvp.Key, "%strict"))
+                        {
+                            //If 'yes', will set a missing internal cell to 0 if it does not exist
+                            //Careful if using for instance sqdif etc that may move a 0 to a non-0.
+                            o.strictExistence = Program.GetYesNoNullLocalOption(O.ConvertToString(kvp.Value)) == EYesNoNull.Yes;
+                        }
                         else new Error("balance() function: did not recognize option '" + kvp.Key + "'");
-                    }                    
+                    }
                 }
                 else new Error("Expected map type for options");
-            }   
+            }
 
             foreach (GekkoTime t in new GekkoTimeIterator(t1, t2))
             {
@@ -128,7 +135,17 @@ namespace Gekko
                     foreach (string sj in colNames_list)
                     {
                         nj++;
-                        double d = (adjusted.dimensionsStorage.storage[new MultidimElement(new string[] { si, sj })] as Series).GetDataSimple(t);
+                        double d = double.NaN;
+                        IVariable iv = null;
+                        adjusted.dimensionsStorage.storage.TryGetValue(new MultidimElement(new string[] { si, sj }), out iv);
+                        Series ts = iv as Series;
+                        if (ts == null) 
+                        {
+                            if (!o.strictExistence && (o.type == EOptimizeType.Gras || o.type == EOptimizeType.Gras)) d = 0d;
+                            else new Error("Could not extract input cell [" + si + "," + sj + "] in period " + t.ToString() + ". For RAS/GRAS type, you may set %strict = 'no' to circumvent this.");
+                        }
+                        d = ts.GetDataSimple(t);                        
+                        if (G.IsNumericalError(d)) new Error("Input cell [" + si + "," + sj + "] has a missing value in period " + t.ToString());
                         a_array[ni, nj] = d;
                     }
                 }
@@ -137,7 +154,16 @@ namespace Gekko
                 foreach (string si in rowNames_list)
                 {
                     ni++;
-                    double d = (rowSums_series.dimensionsStorage.storage[new MultidimElement(new string[] { si })] as Series).GetDataSimple(t);
+                    double d = double.NaN;
+                    IVariable iv = null;
+                    adjusted.dimensionsStorage.storage.TryGetValue(new MultidimElement(new string[] { si }), out iv);
+                    Series ts = iv as Series;
+                    if (ts == null)
+                    {
+                        new Error("Could not extract input rowtotal [" + si + "] in period " + t.ToString() + ".");
+                    }
+                    d = ts.GetDataSimple(t);                    
+                    if (G.IsNumericalError(d)) new Error("Input rowtotal [" + si + "] has a missing value in period " + t.ToString());
                     rowSums_array[ni] = d;
                 }
 
@@ -145,7 +171,16 @@ namespace Gekko
                 foreach (string sj in colNames_list)
                 {
                     nj++;
-                    double d = (colSums_series.dimensionsStorage.storage[new MultidimElement(new string[] { sj })] as Series).GetDataSimple(t);
+                    double d = double.NaN;
+                    IVariable iv = null;
+                    adjusted.dimensionsStorage.storage.TryGetValue(new MultidimElement(new string[] { sj }), out iv);
+                    Series ts = iv as Series;
+                    if (ts == null)
+                    {
+                        new Error("Could not extract input coltotal [" + sj + "] in period " + t.ToString() + ".");
+                    }
+                    d = ts.GetDataSimple(t);
+                    if (G.IsNumericalError(d)) new Error("Input coltotal [" + sj + "] has a missing value in period " + t.ToString());
                     colSums_array[nj] = d;
                 }
 
@@ -164,7 +199,7 @@ namespace Gekko
                         (adjusted.dimensionsStorage.storage[new MultidimElement(new string[] { si, sj })] as Series).SetData(t, d);
                     }
                 }
-            }            
+            }
             return adjusted;
         }
 

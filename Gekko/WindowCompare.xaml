@@ -264,6 +264,13 @@
                 <Border Name="BusyHost" Width="16" Height="16" Margin="14,0,0,0" VerticalAlignment="Center"
                         IsHitTestVisible="False"/>
             </StackPanel>
+            <!-- A yellow note shown for a few seconds when Folders is clicked (ShowExperimentalNote). It lies on top of
+                 the row, just right of the busy circle (its left margin is set in code), so the layout does not move. -->
+            <Border Grid.Column="0" Grid.ColumnSpan="3" Name="ExperimentalNote" Visibility="Collapsed"
+                    HorizontalAlignment="Left" VerticalAlignment="Center" Panel.ZIndex="10" IsHitTestVisible="False"
+                    Background="#FFFFF3B0" BorderBrush="#FFE2C24A" BorderThickness="1" CornerRadius="3" Padding="8,2">
+                <TextBlock Text="Folders mode is experimental for the time being" Foreground="#FF5C4A00"/>
+            </Border>
             <DockPanel Grid.Column="2" LastChildFill="True">
                 <StackPanel DockPanel.Dock="Left" Name="FreqPanel" Orientation="Horizontal" VerticalAlignment="Center"
                             Margin="0,0,16,0"/>

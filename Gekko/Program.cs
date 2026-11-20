@@ -1923,7 +1923,7 @@ namespace Gekko
     }
 
     //See #98745239543
-    public enum YesNoNull
+    public enum EYesNoNull
     {
         Yes,
         No,
@@ -21693,16 +21693,15 @@ namespace Gekko
         /// <param name="opt"></param>
         /// <returns></returns>
         //See #98745239543
-        public static YesNoNull GetYesNoNullLocalOption(string opt)
+        public static EYesNoNull GetYesNoNullLocalOption(string opt)
         {
-            YesNoNull rv = YesNoNull.Null;
-            if (opt == null) rv = YesNoNull.Null;
-            else if (G.Equal(opt, "yes")) rv = YesNoNull.Yes;
-            else if (G.Equal(opt, "no")) rv = YesNoNull.No;
+            EYesNoNull rv = EYesNoNull.Null;
+            if (opt == null) rv = EYesNoNull.Null;
+            else if (G.Equal(opt, "yes")) rv = EYesNoNull.Yes;
+            else if (G.Equal(opt, "no")) rv = EYesNoNull.No;
             else
             {
                 new Error("Expected 'yes' or 'no', not '" + opt + "'");
-                //throw new GekkoException();
             }
             return rv;
         }
@@ -37905,7 +37904,7 @@ namespace Gekko
         public string method = "";
         public bool isEigen = false;
         public bool isFix = false;
-        public YesNoNull isStatic = YesNoNull.Null;
+        public EYesNoNull isStatic = EYesNoNull.Null;
     }
 
     /// <summary>
