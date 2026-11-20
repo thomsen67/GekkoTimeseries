@@ -61,7 +61,6 @@ namespace Gekko
                 //Options                
                 if (other.Type() == EVariableType.Map)
                 {
-
                     Map options_map = other as Map;
                     //Type can be 'fast', 
 
@@ -122,81 +121,77 @@ namespace Gekko
 
             foreach (GekkoTime t in new GekkoTimeIterator(t1, t2))
             {
-                double[,] a_array = new double[rowNames_list.Count(), colNames_list.Count()];
-                double[] rowSums_array = new double[rowNames_list.Count()];
-                double[] colSums_array = new double[colNames_list.Count()];
+                double[,] a_array = new double[rowNames_list.Count, colNames_list.Count];
+                double[] rowSums_array = new double[rowNames_list.Count];
+                double[] colSums_array = new double[colNames_list.Count];
+                Dictionary<MultidimElement, bool> nonExist = new Dictionary<MultidimElement, bool>();
 
-                int ni = -1;
-                int nj = -1;
-                foreach (string si in rowNames_list)
+                for (int ni = 0; ni < rowNames_list.Count; ni++)
                 {
-                    ni++;
-                    nj = -1;
-                    foreach (string sj in colNames_list)
+                    string si = rowNames_list[ni];
+                    for (int nj = 0; nj < colNames_list.Count; nj++)
                     {
-                        nj++;
+                        string sj = colNames_list[nj];
                         double d = double.NaN;
-                        IVariable iv = null;
-                        adjusted.dimensionsStorage.storage.TryGetValue(new MultidimElement(new string[] { si, sj }), out iv);
+
+                        MultidimElement m = new MultidimElement(new string[] { si, sj });
+                        adjusted.dimensionsStorage.storage.TryGetValue(m, out IVariable iv);
                         Series ts = iv as Series;
-                        if (ts == null) 
+
+                        if (ts != null)
                         {
-                            if (!o.strictExistence && (o.type == EOptimizeType.Gras || o.type == EOptimizeType.Gras)) d = 0d;
-                            else new Error("Could not extract input cell [" + si + "," + sj + "] in period " + t.ToString() + ". For RAS/GRAS type, you may set %strict = 'no' to circumvent this.");
+                            d = ts.GetDataSimple(t);
                         }
-                        d = ts.GetDataSimple(t);                        
-                        if (G.IsNumericalError(d)) new Error("Input cell [" + si + "," + sj + "] has a missing value in period " + t.ToString());
+                        else if (!o.strictExistence && (o.type == EOptimizeType.Ras || o.type == EOptimizeType.Gras))
+                        {
+                            d = 0d;
+                            nonExist.Add(m, false);
+                        }
+                        else
+                        {
+                            new Error("Could not extract input cell [" + si + "," + sj + "] in period " + t + ". For RAS/GRAS type, you may set %strict = 'no' to circumvent this.");
+                        }
+
+                        if (G.IsNumericalError(d)) new Error("Input cell [" + si + "," + sj + "] has a missing value in period " + t);
+
                         a_array[ni, nj] = d;
                     }
                 }
 
-                ni = -1;
-                foreach (string si in rowNames_list)
+                for (int ni = 0; ni < rowNames_list.Count; ni++)
                 {
-                    ni++;
-                    double d = double.NaN;
-                    IVariable iv = null;
-                    adjusted.dimensionsStorage.storage.TryGetValue(new MultidimElement(new string[] { si }), out iv);
+                    string si = rowNames_list[ni];
+                    rowSums_series.dimensionsStorage.storage.TryGetValue(new MultidimElement(new string[] { si }), out IVariable iv);
                     Series ts = iv as Series;
-                    if (ts == null)
-                    {
-                        new Error("Could not extract input rowtotal [" + si + "] in period " + t.ToString() + ".");
-                    }
-                    d = ts.GetDataSimple(t);                    
-                    if (G.IsNumericalError(d)) new Error("Input rowtotal [" + si + "] has a missing value in period " + t.ToString());
+                    if (ts == null) new Error("Could not extract input rowtotal [" + si + "] in period " + t + ".");
+                    double d = ts.GetDataSimple(t);
+                    if (G.IsNumericalError(d)) new Error("Input rowtotal [" + si + "] has a missing value in period " + t);
                     rowSums_array[ni] = d;
                 }
 
-                nj = -1;
-                foreach (string sj in colNames_list)
+                for (int nj = 0; nj < colNames_list.Count; nj++)
                 {
-                    nj++;
-                    double d = double.NaN;
-                    IVariable iv = null;
-                    adjusted.dimensionsStorage.storage.TryGetValue(new MultidimElement(new string[] { sj }), out iv);
+                    string sj = colNames_list[nj];
+                    colSums_series.dimensionsStorage.storage.TryGetValue(new MultidimElement(new string[] { sj }), out IVariable iv);
                     Series ts = iv as Series;
-                    if (ts == null)
-                    {
-                        new Error("Could not extract input coltotal [" + sj + "] in period " + t.ToString() + ".");
-                    }
-                    d = ts.GetDataSimple(t);
-                    if (G.IsNumericalError(d)) new Error("Input coltotal [" + sj + "] has a missing value in period " + t.ToString());
+                    if (ts == null) new Error("Could not extract input coltotal [" + sj + "] in period " + t + ".");
+                    double d = ts.GetDataSimple(t);
+                    if (G.IsNumericalError(d)) new Error("Input coltotal [" + sj + "] has a missing value in period " + t);
                     colSums_array[nj] = d;
                 }
 
                 double[,] xResult = Optimize2(a_array, rowSums_array, colSums_array, rowNames_list, colNames_list, constraints, weights, exo, t.ToString(), o);
 
-                ni = -1;
-                nj = -1;
-                foreach (string si in rowNames_list)
+                for (int ni = 0; ni < rowNames_list.Count; ni++)
                 {
-                    ni++;
-                    nj = -1;
-                    foreach (string sj in colNames_list)
+                    string si = rowNames_list[ni];
+                    for (int nj = 0; nj < colNames_list.Count; nj++)
                     {
-                        nj++;
+                        string sj = colNames_list[nj];
                         double d = xResult[ni, nj];
-                        (adjusted.dimensionsStorage.storage[new MultidimElement(new string[] { si, sj })] as Series).SetData(t, d);
+                        MultidimElement m = new MultidimElement(new string[] { si, sj });
+                        if (nonExist.ContainsKey(m)) continue; //Do not introduce a new cell
+                        (adjusted.dimensionsStorage.storage[m] as Series).SetData(t, d);
                     }
                 }
             }

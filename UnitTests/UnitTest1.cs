@@ -26027,7 +26027,8 @@ print(df2)
             List<string> rows = new List<string>() { "a", "b", "c" };
             List<string> cols = new List<string>() { "a", "b", "c", "d" };
             double deltaHere2 = 0.0000001d;
-            for (int i = 0; i < 1; i++)
+            int n = 0;
+            for (int i = 0; i < 7; i++)
             {
                 I("reset;");
                 I("time 2001 2001;");
@@ -26041,18 +26042,72 @@ print(df2)
                 I("rowsum[a]= 9;"); I("rowsum[b]= 15;"); I("rowsum[c]= 26;");
                 I("colsum = series(1);");
                 I("colsum[a]= 10;"); I("colsum[b]= 16;"); I("colsum[c]= 20;"); I("colsum[d]= 4;");
+                string code1 = "io1a_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras',  %tol = 0.0000000000000001));";
+                string code2 = "io1a_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras',  %tol = 0.0000000000000001, %strict = 'yes'));";
+                                      
                 if (i == 0)
                 {
+                    I(code1);
+                    Assert.AreEqual(-0.65964417, (O.GetIVariableFromString("io1a_gras[a,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2001, 1)), deltaHere2);
+                    n++;
+                }
+                if (i == 1)
+                {
+                    //
                     Globals.unitTestScreenOutput.Clear();
                     I("rowsum[b] = m();");
-                    FAIL("io1a_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras',  %tol = 0.0000000000000001));");
-                    Assert.IsTrue(Globals.unitTestScreenOutput.ToString().Contains("Input cell [" + si + "," + sj + "] has a missing value in period"));
+                    FAIL(code1);
+                    Assert.IsTrue(Globals.unitTestScreenOutput.ToString().Contains("Input rowtotal [b] has a missing value in period 2001"));
+                    n++;
                 }
-                I("io1a_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras',  %tol = 0.0000000000000001));");
-                if (i == 0) Assert.AreEqual(-0.65964417, (O.GetIVariableFromString("io1a_gras[a,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2001, 1)), deltaHere2);
+                else if (i == 2)
+                {
+                    //
+                    Globals.unitTestScreenOutput.Clear();
+                    I("colsum[b] = m();");
+                    FAIL(code1);
+                    Assert.IsTrue(Globals.unitTestScreenOutput.ToString().Contains("Input coltotal [b] has a missing value in period 2001"));
+                    n++;
+                }
+                else if (i == 3)
+                {
+                    //
+                    Globals.unitTestScreenOutput.Clear();
+                    I("io[b,c] = m();");
+                    FAIL(code1);
+                    Assert.IsTrue(Globals.unitTestScreenOutput.ToString().Contains("Input cell [b,c] has a missing value in period 2001"));
+                    n++;
+                }
+                // --------------------------------------------------------------------------
+                else if (i == 4)
+                {
+                    //
+                    Globals.unitTestScreenOutput.Clear();
+                    I("delete rowsum[b];");
+                    FAIL(code1);
+                    Assert.IsTrue(Globals.unitTestScreenOutput.ToString().Contains("Could not extract input rowtotal [b] in period 2001"));
+                    n++;
+                }
+                else if (i == 5)
+                {
+                    //
+                    Globals.unitTestScreenOutput.Clear();
+                    I("delete colsum[b];");
+                    FAIL(code1);
+                    Assert.IsTrue(Globals.unitTestScreenOutput.ToString().Contains("Could not extract input coltotal [b] in period 2001"));
+                    n++;
+                }
+                else if (i == 6)
+                {
+                    //
+                    Globals.unitTestScreenOutput.Clear();
+                    I("delete io[b,c];");
+                    FAIL(code2);
+                    Assert.IsTrue(Globals.unitTestScreenOutput.ToString().Contains("Could not extract input cell [b,c] in period 2001."));
+                    n++;
+                }                
             }
-
-            
+            Assert.AreEqual(7, n);
         }
 
         [TestMethod]
