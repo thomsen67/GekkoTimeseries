@@ -25996,7 +25996,7 @@ print(df2)
         }
 
         [TestMethod]
-        public void _Test_balance2()
+        public void _Test_Balance2()
         {
             //The databank ras_datopgek24_2026-04-08.gbk is real data from g:\DatopGek24\ras on DST, using Gekko 2 and manual loops.
             //So very good to test up against. With i == 0, we test up against a translation of the manual loops into Gekko 3.
@@ -26020,15 +26020,19 @@ print(df2)
         }
 
         [TestMethod]
-        public void _Test_balance3()
+        public void _Test_Balance3()
         {
-            //Testing bad input like missing values
-            //Such bad input must fail fast
+            //Testing for missing subseries, subseries with missing values.
+            //A missing subseries or subseries == missing will fail for both rowtotals and coltotals
+            //A cell with missing value will always fail.
+            //A missing cell will normally be treated as if it was == 0, but with option %strict = 'yes',
+            //  it will fail. A missing input cell will still be missing in the output.
             List<string> rows = new List<string>() { "a", "b", "c" };
             List<string> cols = new List<string>() { "a", "b", "c", "d" };
             double deltaHere2 = 0.0000001d;
             int n = 0;
-            for (int i = 0; i < 7; i++)
+            double d1 = double.NaN;
+            for (int i = 0; i < 9; i++)
             {
                 I("reset;");
                 I("time 2001 2001;");
@@ -26044,7 +26048,7 @@ print(df2)
                 I("colsum[a]= 10;"); I("colsum[b]= 16;"); I("colsum[c]= 20;"); I("colsum[d]= 4;");
                 string code1 = "io1a_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras',  %tol = 0.0000000000000001));";
                 string code2 = "io1a_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras',  %tol = 0.0000000000000001, %strict = 'yes'));";
-                                      
+                                
                 if (i == 0)
                 {
                     I(code1);
@@ -26105,13 +26109,36 @@ print(df2)
                     FAIL(code2);
                     Assert.IsTrue(Globals.unitTestScreenOutput.ToString().Contains("Could not extract input cell [b,c] in period 2001."));
                     n++;
-                }                
+                }
+                else if (i == 7)
+                {
+                    //                    
+                    I("delete io[b,c];");
+                    I(code1);
+                    FAIL("prt io1a_gras[b,c];"); //Must not exist
+                    I("prt io1a_gras[b,d];");                    
+                    //Following is used in next test
+                    d1 = (O.GetIVariableFromString("io1a_gras[b,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2001, 1));
+                    n++;
+                }
+                else if (i == 8)
+                {
+                    //                    
+                    I("io[b,c] = 0;");
+                    I(code1);
+                    I("prt io1a_gras[b,c];"); //Must exist
+                    I("prt io1a_gras[b,d];");                    
+                    //Following is used in next test
+                    double d2 = (O.GetIVariableFromString("io1a_gras[b,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2001, 1));
+                    Assert.AreEqual(d1, d2);
+                    n++;
+                }
             }
-            Assert.AreEqual(7, n);
+            Assert.AreEqual(9, n);
         }
 
         [TestMethod]
-        public void _Test_balance1()
+        public void _Test_Balance1()
         {
             //TODO: handle pure == 0d.         
             //TODO: abs() on function? And how do negative cells do?
