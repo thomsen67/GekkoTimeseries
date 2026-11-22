@@ -17,9 +17,9 @@ namespace Gekko
         public bool treatNaNAs0 = false;
         public int rasGrasMaxIterations = 10000; //shold be more than enough as a default
         public int rasGrasMinIterations = 0;
-        public string hack = null;
         public double epsilon = 0.0001d; //for hack 
-        public bool strictExistence = false; //non-strict as default
+        public bool strictExistence = false; //non-strict as default       
+        public bool constraintsUsePreciseEntropyMeasure = false; //GRAS: if true, constraints with coefficients of different sizes get the exact minimum entropy step (Newton), instead of the KRAS-like approximation
     }
 
     public enum EOptimizeType
@@ -32,7 +32,6 @@ namespace Gekko
         SqRel,
         DistDif,
         DistRel,
-
     }
 
     /// <summary>
@@ -105,6 +104,7 @@ namespace Gekko
 
         public static IVariable Optimize1(GekkoTime t1, GekkoTime t2, IVariable input, IVariable rowSums, IVariable colSums, IVariable rowNames, IVariable colNames, IVariable other)
         {
+            //Sets things up, before Optimize2() is called
             Series adjusted = input.DeepClone(0, null, null) as Series;
             if (adjusted == null) new Error("Expected series input as first argument");
             if (adjusted.dimensions == 0) new Error("Expected array-series as first argument");
@@ -127,7 +127,6 @@ namespace Gekko
                 if (other.Type() == EVariableType.Map)
                 {
                     Map options_map = other as Map;
-                    //Type can be 'fast', 
 
                     foreach (KeyValuePair<string, IVariable> kvp in options_map.storage)
                     {
@@ -156,10 +155,6 @@ namespace Gekko
                         {
                             exo = kvp.Value as List;
                         }
-                        else if (G.Equal(kvp.Key, "%hack"))
-                        {
-                            o.hack = O.ConvertToString(kvp.Value);
-                        }
                         else if (G.Equal(kvp.Key, "%tol"))
                         {
                             o.toleranceAbsolute = O.ConvertToVal(kvp.Value);
@@ -172,11 +167,16 @@ namespace Gekko
                         {
                             o.rasGrasMaxIterations = O.ConvertToInt(kvp.Value);
                         }
-                        else if (G.Equal(kvp.Key, "%strict"))
+                        else if (G.Equal(kvp.Key, "%strictMiss"))
                         {
                             //If 'yes', will set a missing internal cell to 0 if it does not exist
                             //Careful if using for instance sqdif etc that may move a 0 to a non-0.
                             o.strictExistence = Program.GetYesNoNullLocalOption(O.ConvertToString(kvp.Value)) == EYesNoNull.Yes;
+                        }
+                        else if (G.Equal(kvp.Key, "%preciseCond"))
+                        {
+                            //If 'yes', for GRAS it will use an inner newton solver for conditions that are different in scale                            
+                            o.constraintsUsePreciseEntropyMeasure = Program.GetYesNoNullLocalOption(O.ConvertToString(kvp.Value)) == EYesNoNull.Yes;
                         }
                         else new Error("balance() function: did not recognize option '" + kvp.Key + "'");
                     }
@@ -214,7 +214,7 @@ namespace Gekko
                         }
                         else
                         {
-                            new Error("Could not extract input cell [" + si + "," + sj + "] in period " + t + ". For RAS/GRAS type, you may set %strict = 'no' to circumvent this.");
+                            new Error("Could not extract input cell [" + si + "," + sj + "] in period " + t + ". For RAS/GRAS type, you may set %strictmiss = 'no' to circumvent this.");
                         }
                     }
                 }
@@ -257,16 +257,7 @@ namespace Gekko
         /// </summary>
         public static double[] Optimize2(OptimizeCells cells, double[] rowSums, double[] colSums, List<string> rowNames, List<string> colNames, IVariable constraints3, IVariable weights3, IVariable exo3, string period, OptimizerOptions o)
         {
-            //We could have strings like "[a,b] + [a,c] - 2*x[a,d] = 500". But maybe a more generic approach is better:
-            //                           (('a','b'), ('a','c'), ('a', 'd', -2), 500),
-            //                           (('b','a', 2), ('b','e'), 0)
-            //
-            //                           (('a','b', 2), ('b','e', 100)
-            //            
-            //            
-
             int nWeights = 0;
-            int nExo_OLD = 0;
             int nExo = 0;
             double[,] weights = null;
             int ni = rowNames.Count;
@@ -300,10 +291,11 @@ namespace Gekko
             if (o.type == EOptimizeType.Gras)
             {
                 //GRAS works directly on the table of cells and a table of linear constraints (no dense matrix)
-                return Optimize2Gras(cells, rowSums, colSums, rowNames, colNames, constraints3, weights3, exo3, period, o);
+                //This is more efficient and lends itself more to dataframe input of cells
+                return OptimizeGRAS(cells, rowSums, colSums, rowNames, colNames, constraints3, weights3, exo3, period, o);
             }
 
-            double[,] a = cells.ToDense(ni, nj); //The other methods still work on a dense matrix (non-existing cells are 0)
+            double[,] a = cells.ToDense(ni, nj); //The other methods work on a dense matrix (non-existing cells are 0)
 
             int ONE = 1;
             int niPlusNj = ni + nj;
@@ -315,23 +307,6 @@ namespace Gekko
             List<double> storage2 = new List<double>();
             List<double[]> storage1_exo = new List<double[]>();
             List<double> storage2_exo = new List<double>();
-
-            if (G.Equal(o.hack, "hack1"))
-            {
-                for (int k = 0; k < niMultiplyNj; k++)
-                {
-                    int i = k / nj;
-                    int j = k % nj;
-                    //if (i == 20 && j == 21)
-                    //{
-                    //    //ignore
-                    //}
-                    //else
-                    {                        
-                        a[i, j] = Math.Max(o.epsilon, a[i, j]);
-                    }
-                }
-            }
 
             double[] boundsFactor = G.CreateArrayDouble(niMultiplyNj, 1d); //only for 'ras' at the moment
             double[] boundsLower = new double[niMultiplyNj];
@@ -359,7 +334,6 @@ namespace Gekko
                             boundsLower[k] = 0;           // Structural zero
                             boundsUpper[k] = 0;
                         }
-
                     }
                     else
                     {
@@ -368,22 +342,21 @@ namespace Gekko
                     }
                 }
             }
-            
+
             Dictionary<int, bool> exos = new Dictionary<int, bool>();
             if (exo3 != null)
             {
                 //These may in principle be inconsistent regarding the more "normal" constraints.
                 //Using #exo = (('a', 'b'),) amounts to #weights = (('a', 'b', 1), io[a, b][2020]),)
-                //if we are exogenizing that cell. So exo notation is much easier for this.
-                //exo = new bool[ni, nj];                
+                //if we are exogenizing that cell. So exo notation is much easier for this.                            
                 List<IVariable> exo2 = O.ConvertToList(exo3);
                 foreach (IVariable temp1 in exo2)
                 {
                     //('a', 'b')
                     //nExo_OLD++;
                     List<IVariable> temp2 = O.ConvertToList(temp1);
-                    if (temp2.Count < 2 || temp2.Count > 3) 
-                    {                    
+                    if (temp2.Count < 2 || temp2.Count > 3)
+                    {
                         new Error("Expected 2 or 3 elements regarding exo variables");
                     }
                     string s0 = O.ConvertToString(temp2[0]);
@@ -391,8 +364,8 @@ namespace Gekko
                     if (i0 < 0) new Error("Constraint: could not find '" + s0 + "' as row name");
                     string s1 = O.ConvertToString(temp2[1]);
                     int i1 = colNames.FindIndex(x => G.Equal(x, s1));
-                    if (i1 < 0) new Error("Constraint: could not find '" + s1 + "' as col name");                    
-                    int k = i0 * nj + i1;                    
+                    if (i1 < 0) new Error("Constraint: could not find '" + s1 + "' as col name");
+                    int k = i0 * nj + i1;
                     boundsLower[k] = a[i0, i1];
                     boundsUpper[k] = a[i0, i1];
                     if (temp2.Count == 3)
@@ -441,20 +414,20 @@ namespace Gekko
                             if (i1 < 0) new Error("Constraint: could not find '" + s1 + "' as col name");
                             double d = 1d; //coefficient
                             if (temp4.Count == 2)
-                            {                                
+                            {
                                 //ok
                             }
                             else if (temp4.Count == 3)
-                            {                                
+                            {
                                 d = O.ConvertToVal(temp4[2]);
                             }
                             else new Error("Expected list with 2 or 3 elements");
                             storage1[counter][i0 * nj + i1] = d;
                         }
-                    }                    
+                    }
                 }
                 nExtraConstraints = counter + 1;
-            }            
+            }
 
             if (weights3 != null)
             {
@@ -475,27 +448,27 @@ namespace Gekko
                     if (temp2.Count != 3) new Error("Expected 3 elements regarding constraint");
                     string s0 = O.ConvertToString(temp2[0]);
                     int i0 = rowNames.FindIndex(x => G.Equal(x, s0));
-                    if (i0 < 0) new Error("Constraint: could not find '" + s0 + "' as row name");                    
-                    string s1 = O.ConvertToString(temp2[1]);                    
+                    if (i0 < 0) new Error("Constraint: could not find '" + s0 + "' as row name");
+                    string s1 = O.ConvertToString(temp2[1]);
                     int i1 = colNames.FindIndex(x => G.Equal(x, s1));
-                    if (i1 < 0) new Error("Constraint: could not find '" + s1 + "' as col name");                    
+                    if (i1 < 0) new Error("Constraint: could not find '" + s1 + "' as col name");
                     double d = O.ConvertToVal(temp2[2]);
                     weights[i0, i1] = d;
                 }
             }
 
-            double[,] constraints = new double[niPlusNjMinus1 + nExtraConstraints + nExo_OLD, niMultiplyNj + 1]; // +1 because it is a column wherein to put constants (if x[a,a]+x[a,b]=100, we put the 100 there)
+            double[,] constraints = new double[niPlusNjMinus1 + nExtraConstraints, niMultiplyNj + 1]; // +1 because it is a column wherein to put constants (if x[a,a]+x[a,b]=100, we put the 100 there)
 
             //Normal constraints
             for (int i = 0; i < nExtraConstraints; i++)
             {
-                for (int j = 0; j < storage1[i].Length; j++) 
+                for (int j = 0; j < storage1[i].Length; j++)
                 {
                     constraints[niPlusNjMinus1 + i, j] = storage1[i][j];
                 }
                 constraints[niPlusNjMinus1 + i, niMultiplyNj] = storage2[i];  //The constant column that is last
             }
-            
+
             // row constraints
             for (int i = 0; i < ni; i++)
             {
@@ -504,7 +477,7 @@ namespace Gekko
                     constraints[i, i * nj + j] = 1;
                 }
                 constraints[i, niMultiplyNj] = rowSums[i];
-            }            
+            }
 
             // column constraints
             for (int j = 0; j < nj - ONE; j++)
@@ -516,7 +489,7 @@ namespace Gekko
                 constraints[ni + j, niMultiplyNj] = colSums[j];
             }
 
-            int[] constraintsType = new int[niPlusNjMinus1 + nExtraConstraints + nExo_OLD];
+            int[] constraintsType = new int[niPlusNjMinus1 + nExtraConstraints];
             for (int i = 0; i < niPlusNjMinus1; i++)
             {
                 constraintsType[i] = 0; //equality
@@ -527,43 +500,21 @@ namespace Gekko
                 constraintsType[niPlusNjMinus1 + i] = 0; //equality
             }
 
-            for (int i = 0; i < nExo_OLD; i++)
-            {
-                constraintsType[niPlusNjMinus1 + nExtraConstraints + i] = 0; //equality
-            }
-
             double[,] xResult = null;
-
-            if (boundsLower != null && boundsUpper != null)
-            {
-                if (G.Equal(o.hack, "hack1"))
-                {
-                    for (int k = 0; k < niMultiplyNj; k++)
-                    {
-                        int i = k / nj;
-                        int j = k % nj;
-                        if (G.IsNumericalError(boundsLower[k]))
-                        {
-                            boundsLower[k] = o.epsilon;
-                        }
-                    }
-                }
-            }
 
             if (o.type == EOptimizeType.Ras)
             {
+                //GRAS is handled by OptimizeGRAS() above
                 if (nExtraConstraints > 0) new Error("You cannot use constraints with RAS (but #exo is possible)");
                 if (nWeights > 0) new Error("You cannot use weights with RAS (but #exo is possible)");
                 DateTime t3 = DateTime.Now;
                 int iterations; double error;
-                xResult = RAS(a, rowSums, colSums, boundsLower, boundsUpper, boundsFactor, o.rasGrasMinIterations - 1, o.rasGrasMaxIterations - 1, o.toleranceAbsolute, out iterations, out error);
+                xResult = OptimizeRAS(a, rowSums, colSums, boundsLower, boundsUpper, boundsFactor, o.rasGrasMinIterations - 1, o.rasGrasMaxIterations - 1, o.toleranceAbsolute, out iterations, out error);
                 string sExtra = null;
-                if (nExo_OLD > 0) sExtra = " with " + nWeights + " constraints" + G.S(nExo_OLD);
                 if (exos.Count > 0) sExtra = " with " + exos.Count + " exogenization" + G.S(exos.Count);
                 if (iterations == -1) new Error("Optimization " + period + " (" + o.type + ") failed on " + ni + "x" + nj + " cells" + sExtra + " using " + o.rasGrasMaxIterations + " iteration" + G.S(iterations) + " with error " + error.ToString("G8") + " in " + G.Seconds(t3));
                 G.Writeln2("Optimized " + period + " (" + o.type + ") " + ni + "x" + nj + " cells" + sExtra + " using " + iterations + " iteration" + G.S(iterations) + " with error " + error.ToString("G8") + " in " + G.Seconds(t3));
             }
-            //(GRAS is handled by Optimize2Gras() above)
             else
             {
                 double[] x1d = new double[niMultiplyNj];
@@ -769,18 +720,17 @@ namespace Gekko
         /// subtracted from the targets), so they are never changed. Apart from building the row/col sums and finding a cell
         /// by (row, col), nothing here assumes 2 dimensions.
         /// </summary>
-        private static double[] Optimize2Gras(OptimizeCells cells, double[] rowSums, double[] colSums, List<string> rowNames, List<string> colNames, IVariable constraints3, IVariable weights3, IVariable exo3, string period, OptimizerOptions o)
+        private static double[] OptimizeGRAS(OptimizeCells cells, double[] rowSums, double[] colSums, List<string> rowNames, List<string> colNames, IVariable constraints3, IVariable weights3, IVariable exo3, string period, OptimizerOptions o)
         {
+            //
+            // This is a setup method to call the other more generic OptimizeGRAS
+            //
+
             int ni = rowNames.Count;
             int nj = colNames.Count;
             if (weights3 != null && O.ConvertToList(weights3).Count > 0) new Error("You cannot use weights with GRAS (but #exo and #constraints are possible)");
 
             double[] x = cells.values.ToArray();
-
-            if (G.Equal(o.hack, "hack1"))
-            {
-                for (int k = 0; k < x.Length; k++) x[k] = Math.Max(o.epsilon, x[k]); //only existing cells
-            }
 
             List<OptimizeConstraint> constraints = new List<OptimizeConstraint>();
             AddSumConstraints(constraints, cells, 1, colNames, colSums, "col"); //col sums (dimension 1) --> we take cols first, to emulate the Gauss GRAS program
@@ -849,9 +799,13 @@ namespace Gekko
 
             DateTime t3 = DateTime.Now;
             int iterations; double error; double error2; int worst; EGrasStatus status;
-            double[] xResult = GRASTable(x, constraints, o.rasGrasMinIterations - 1, o.rasGrasMaxIterations - 1, o.toleranceAbsolute, out iterations, out error, out error2, out worst, out status);
+            double[] xResult = OptimizeGRAS(x, constraints, o.rasGrasMinIterations - 1, o.rasGrasMaxIterations - 1, o.toleranceAbsolute, o.constraintsUsePreciseEntropyMeasure, out iterations, out error, out error2, out worst, out status);
             string sExtra = null;
             if (nExtraConstraints > 0) sExtra += " with " + nExtraConstraints + " constraint" + G.S(nExtraConstraints);
+            if (nExtraConstraints > 0 && o.constraintsUsePreciseEntropyMeasure)
+            {
+                sExtra += " (precise entropy measure)";
+            }
             if (exos.Count > 0) sExtra += (sExtra == null ? " with " : " and ") + exos.Count + " exogenization" + G.S(exos.Count);
             if (status == EGrasStatus.Infeasible)
             {
@@ -925,18 +879,50 @@ namespace Gekko
             }
         }
 
+        static double[,] OptimizeRAS(double[,] a, double[] r, double[] c, double[] boundsLower, double[] boundsUpper, double[] boundsFactor, int iterMin, int iterMax, double tol, out int iterations, out double max)
+        {
+            iterations = -1; //signals failure
+            int ni = a.GetLength(0);
+            int nj = a.GetLength(1);
+
+            double[] r2 = (double[])r.Clone();
+            double[] c2 = (double[])c.Clone();
+            double[,] x = (double[,])a.Clone();
+
+            double[,] exo = Bounds2Exo(boundsLower, boundsUpper, boundsFactor, ni, nj);
+            ExoRemove(true, x, r2, c2, exo, ni, nj);
+
+            max = double.NaN;
+            for (int iter = 0; iter < iterMax; iter++)
+            {
+                RasScaleRows(x, r2, ni, nj);
+                RasScaleCols(x, c2, ni, nj);
+                max = RasErrors(x, r2, c2, ni, nj);
+                if (max < tol && iter >= iterMin)
+                {
+                    iterations = iter + 1;
+                    break;
+                }
+            }
+
+            ExoRemove(false, x, null, null, exo, ni, nj);
+
+            return x;
+        }
+
         /// <summary>
         /// GRAS on a table of cells x and a list of linear constraints, taking one constraint at a time. Each constraint gets a
         /// factor f > 0: cells whose term (coefficient * cell) has the same sign as the target are multiplied by f, cells whose term
         /// has the opposite sign are divided by f, so that the constraint holds. Signs never change, and zeros stay zero.
         /// For row and col sums this is standard GRAS. With coefficients of different sizes (in #constraints), it is the
-        /// KRAS-like simplification (meets the constraints, but is not exactly minimum entropy).
-        /// Flipping the sign of all cells and all targets gives exactly (bit for bit) the same result with signs flipped.
-        /// error is the largest absolute gap |sum - target| met during the last pass, error2 the largest gap at the end.
-        /// worst is the constraint with the largest gap at the end, or the constraint where the run stopped if status is not Ok.
+        /// KRAS-like simplification (meets the constraints, but is not exactly minimum entropy), unless precise = true:
+        /// then such constraints get the exact minimum entropy step, see GRASPreciseStep().
         /// </summary>
-        static double[] GRASTable(double[] x0, List<OptimizeConstraint> constraints, int iterMin, int iterMax, double tol, out int iterations, out double error, out double error2, out int worst, out EGrasStatus status)
+        static double[] OptimizeGRAS(double[] x0, List<OptimizeConstraint> constraints, int iterMin, int iterMax, double tol, bool precise, out int iterations, out double error, out double error2, out int worst, out EGrasStatus status)
         {
+            //
+            // This is the 'real' generic GRAS algorithm. Note: any exogenous cells have already been removed.
+            //
             iterations = -1; //signals failure
             worst = -1;
             status = EGrasStatus.Ok;
@@ -948,7 +934,7 @@ namespace Gekko
                 error = 0d;
                 for (int c = 0; c < constraints.Count; c++)
                 {
-                    double gap = GRASScaleConstraint(x, constraints[c], tol, out status);
+                    double gap = GRASScaleConstraint(x, constraints[c], tol, precise, out status);
                     if (status != EGrasStatus.Ok)
                     {
                         worst = c;
@@ -987,7 +973,7 @@ namespace Gekko
         /// of all cells and targets are flipped, exactly the same numbers are computed, and the result is exactly the same with
         /// signs flipped. (This only relies on rounding being symmetric around 0, which it is in IEEE double arithmetic.)
         /// </summary>
-        private static double GRASScaleConstraint(double[] x, OptimizeConstraint constraint, double tol, out EGrasStatus status)
+        private static double GRASScaleConstraint(double[] x, OptimizeConstraint constraint, double tol, bool precise, out EGrasStatus status)
         {
             double positiveSum = 0d; //sum of positive terms (coefficient * cell)
             double negativeSum = 0d; //sum of abs(negative terms)
@@ -999,7 +985,7 @@ namespace Gekko
             }
             double gap = positiveSum - negativeSum - constraint.target;
             status = EGrasStatus.Ok;
-            if (double.IsNaN(gap) || double.IsInfinity(gap))
+            if (G.IsNumericalError(gap))
             {
                 status = EGrasStatus.Diverged; //some cells have overflowed
                 return gap;
@@ -1016,6 +1002,16 @@ namespace Gekko
             double same = flip ? negativeSum : positiveSum; //sum of abs(terms) with the same sign as the target
             double opposite = flip ? positiveSum : negativeSum; //sum of abs(terms) with the opposite sign
             double f = GRASFactor(same, opposite, Math.Abs(constraint.target));
+
+            if (precise && f > 0d && !G.IsNumericalError(f) && OptimizePreciseEntropy.GRASPreciseNeeded(constraint))
+            {
+                //Precise and more complicated entropy measure: coefficients of different sizes, so the closed-form factor f is not the exact
+                //minimum entropy step. Remove this block and the GRASPrecise...() methods to get rid of the Newton code.
+                //(f = 0 or f = infinity just sets cells to 0, which is the same whatever the coefficients.)
+                OptimizePreciseEntropy.GRASPreciseStep(x, constraint, flip, Math.Abs(constraint.target), f, tol);
+                return gap;
+            }
+
             for (int n = 0; n < constraint.cells.Count; n++)
             {
                 int k = constraint.cells[n];
@@ -1068,451 +1064,6 @@ namespace Gekko
             return Math.Log(x);
         }
 
-        public static void RAS()
-        {
-            int N;
-            double[,] A;
-            double[,] W;
-            double[] rowTotals;
-            double[] colTotals;
-
-            N = 30; // size of the matrix
-            double minValue = 50.0;
-            double maxValue = 100.0;
-            double pert = 0.10d; //0.10 is 10%
-
-            Random rnd = new Random();
-
-            // 1. Generate random positive NxN input matrix
-            A = new double[N, N];
-            W = new double[N, N];
-            for (int i = 0; i < N; i++)
-            {
-                for (int j = 0; j < N; j++)
-                {
-                    A[i, j] = minValue + (maxValue - minValue) * rnd.NextDouble();
-                    W[i, j] = 1d;
-                }
-            }
-
-            // 2. Generate random row and column totals
-            rowTotals = new double[N];
-            colTotals = new double[N];
-            for (int i = 0; i < N; i++)
-            {
-                double rowSum = 0;
-                for (int j = 0; j < N; j++)
-                    rowSum += A[i, j];
-
-                // Apply small relative perturbation (±5%)
-                double perturb = pert * rowSum;
-                rowTotals[i] = rowSum + (2 * rnd.NextDouble() - 1) * perturb;
-            }
-
-            for (int j = 0; j < N; j++)
-            {
-                double colSum = 0;
-                for (int i = 0; i < N; i++)
-                    colSum += A[i, j];
-
-                // Apply small relative perturbation (±5%)
-                double perturb = pert * colSum;
-                colTotals[j] = colSum + (2 * rnd.NextDouble() - 1) * perturb;
-            }
-
-            // 3. Adjust column totals to match total sum of rowTotals
-            double totalRows = 0, totalCols = 0;
-            for (int i = 0; i < N; i++) totalRows += rowTotals[i];
-            for (int j = 0; j < N; j++) totalCols += colTotals[j];
-            double scale = totalRows / totalCols;
-            for (int j = 0; j < N; j++)
-                colTotals[j] *= scale;
-
-
-            if (false)
-            {
-
-                A = new double[,]  {
-        {10,20,30},
-        {20,10,40},
-        {30,40,10}
-        };
-
-                W = new double[,]
-                {
-        {1,1,1},
-        {1,1,1},
-        {1,1,1}
-            };
-
-                rowTotals = new double[] { 80, 70, 90 };
-                colTotals = new double[] { 90, 80, 70 };                
-            }
-
-            G.Writeln("Input matrix A:");
-            if (N <= 10)
-            {
-                Print2(A);
-            }
-            G.Writeln();
-
-
-
-            int vars = N * N;
-
-            double[] x0 = new double[vars];
-
-            for (int i = 0; i < N; i++)
-                for (int j = 0; j < N; j++)
-                    x0[i * N + j] = A[i, j];
-
-            // bounds (xij > 0)
-            double[] bndl = new double[vars];
-            double[] bndu = new double[vars];
-
-            for (int i = 0; i < vars; i++)
-            {
-                bndl[i] = 1e-6;
-                bndu[i] = double.PositiveInfinity;
-            }
-
-            int extra = 0;
-
-            // linear constraints
-            int constraints = 2 * N + extra;
-
-            double[,] C = new double[constraints, vars + 1];
-
-            // row constraints
-            for (int i = 0; i < N; i++)
-            {
-                for (int j = 0; j < N; j++)
-                    C[i, i * N + j] = 1;
-
-                C[i, vars] = rowTotals[i];
-            }
-
-            // column constraints
-            for (int j = 0; j < N; j++)
-            {
-                for (int i = 0; i < N; i++)
-                    C[N + j, i * N + j] = 1;
-
-                C[N + j, vars] = colTotals[j];
-            }
-
-            int[] ct = new int[constraints];
-            for (int i = 0; i < constraints; i++)
-                ct[i] = 0; // equality
-
-            if (extra == 1)
-            {
-                // --- extra constraint: x11 + x12 = x31 + x33 ---
-                // vectorized indices: x11=0, x12=1, x31=6, x33=8
-                C[2 * N, 0] = 1;  // x11
-                C[2 * N, 1] = 1;  // x12
-                C[2 * N, 6] = -1; // x31
-                C[2 * N, 8] = -1; // x33
-                C[2 * N, vars] = 0; // right-hand side
-            }
-
-            alglib.minbleicstate state;
-            alglib.minbleicreport rep;
-
-            alglib.minbleiccreate(x0, out state);
-
-            alglib.minbleicsetbc(state, bndl, bndu);
-            alglib.minbleicsetlc(state, C, ct);
-            alglib.minbleicsetcond(state, 1e-10, 0, 0, 0);
-
-            DateTime t2 = DateTime.Now;
-            alglib.minbleicoptimize(state, TestF, null, null);
-            double[] x;
-            alglib.minbleicresults(state, out x, out rep);
-            G.Writeln("BLEIC " + N + "x" + N + " done " + G.Seconds(t2) + " iterations " + rep.iterationscount);
-            G.Writeln(x[0] + "  " + x[1] + " " + x[2] + "  " + x[3]);
-
-            if (N <= 10)
-            {
-                Print(x, N);
-            }
-
-            G.Writeln();
-            DateTime t3 = DateTime.Now;
-            int iterations = -1; double error = double.NaN;
-            double[,] y = RAS(A, rowTotals, colTotals, null, null, null, 0, 1000, 1e-10, out iterations, out error);
-            G.Writeln("RAS " + N + "x" + N + " done " + G.Seconds(t3) + " in " + iterations + " iterations");
-            G.Writeln(y[0, 0] + "  " + y[0, 1] + " " + y[0, 2] + "  " + y[0, 3]);
-            if (N <= 10)
-            {
-                Print2(y);
-            }
-
-            void TestF(double[] x, ref double f, double[] g, object obj)
-            {
-                f = 0;
-                for (int i = 0; i < N; i++)
-                {
-                    for (int j = 0; j < N; j++)
-                    {
-                        int k = i * N + j;
-                        double xij = x[k];
-                        double aij = A[i, j];
-                        double ratio = xij / aij;
-                        f += xij * Math.Log(ratio);
-                        g[k] = Math.Log(ratio) + 1;
-                    }
-                }
-            }
-
-            void TestFSquared(double[] x, ref double f, double[] g, object obj)
-            {
-                //int N = ...; // matrix size
-                //double[,] A = ...; // input
-                //double[,] W = ...; // weights
-
-                f = 0;
-                for (int i = 0; i < N; i++)
-                    for (int j = 0; j < N; j++)
-                    {
-                        int k = i * N + j;
-                        double diff = x[k] - A[i, j];
-                        f += diff * diff / (2 * W[i, j]);
-                        g[k] = diff / W[i, j];
-                    }
-            }
-
-        }
-
-        private static void Print2(double[,] x)
-        {
-            for (int i = 0; i < x.GetLength(0); i++)
-            {
-                for (int j = 0; j < x.GetLength(1); j++)
-                    G.Write($"{x[i, j]:F4} ");
-                G.Writeln();
-            }
-        }
-
-        private static void Print(double[] x, int N)
-        {
-            for (int i = 0; i < x.Length; i++)
-            {
-                for (int j = 0; j < x.Length; j++)
-                    G.Write($"{x[i * x.Length + j]:F4} ");
-                G.Writeln();
-            }
-        }
-
-        static double[,] RAS(double[,] a, double[] r, double[] c, double[] boundsLower, double[] boundsUpper, double[] boundsFactor, int iterMin, int iterMax, double tol, out int iterations, out double max)
-        {
-            iterations = -1; //signals failure
-            int ni = a.GetLength(0);
-            int nj = a.GetLength(1);
-
-            double[] r2 = (double[])r.Clone();
-            double[] c2 = (double[])c.Clone();
-            double[,] x = (double[,])a.Clone();
-
-            double[,] exo = Bounds2Exo(boundsLower, boundsUpper, boundsFactor, ni, nj);            
-            ExoRemove(true, x, r2, c2, exo, ni, nj);
-
-            max = double.NaN;
-            for (int iter = 0; iter < iterMax; iter++)
-            {
-                RasScaleRows(x, r2, ni, nj);
-                RasScaleCols(x, c2, ni, nj);
-                max = RasErrors(x, r2, c2, ni, nj);
-                if (max < tol && iter >= iterMin)
-                {
-                    iterations = iter + 1;
-                    break;
-                }
-            }
-
-            ExoRemove(false, x, null, null, exo, ni, nj);
-
-            return x;
-        }
-
-        /// <summary>
-        /// Old dense version of GRAS (row and col sums only). Not used anymore (see GRASTable()), but kept for comparison.
-        /// </summary>
-        static double[,] GRAS(double[,] a, double[] r3, double[] c3, double[] boundsLower, double[] boundsUpper, double[] boundsFactor, int iterMin, int iterMax, double tol, out int iterations, out double error, out double error2)
-        {
-            iterations = -1; //signals failure
-            int ni = a.GetLength(0);
-            int nj = a.GetLength(1);
-
-            double[] rowTarget = (double[])r3.Clone();
-            double[] colTarget = (double[])c3.Clone();
-            double[,] x0 = (double[,])a.Clone();
-
-            double[,] exo = Bounds2Exo(boundsLower, boundsUpper, boundsFactor, ni, nj);
-            ExoRemove(true, x0, rowTarget, colTarget, exo, ni, nj);
-
-            int nRows = x0.GetLength(0);
-            int nCols = x0.GetLength(1);
-
-            // Split into positive and negative components
-            double[,] positive = new double[nRows, nCols]; //All positive values, are never changed after construction
-            double[,] negative = new double[nRows, nCols]; //All negative values, are never changed after construction
-            for (int i = 0; i < nRows; i++)
-            {
-                for (int j = 0; j < nCols; j++)
-                {
-                    if (x0[i, j] >= 0) positive[i, j] = x0[i, j];
-                    else negative[i, j] = Math.Abs(x0[i, j]);
-                }
-            }
-
-            //Initial setup
-            double[] row1 = new double[nRows];
-            for (int i = 0; i < nRows; i++) row1[i] = 1.0;
-            double[] col1 = new double[nCols];
-            double[] col2 = new double[nCols];
-            col1 = ScaleRowOrColumn(positive, negative, row1, colTarget, false); //col update
-            row1 = ScaleRowOrColumn(positive, negative, col1, rowTarget, true); //row udate
-            col2 = ScaleRowOrColumn(positive, negative, row1, colTarget, false); //col update
-
-            error = GRASError(nCols, col1, col2);
-
-            bool converged = false;
-            int iter;
-            for (iter = 1; iter < iterMax; iter++)
-            {
-                if (iter >= iterMin && error <= tol)
-                {
-                    converged = true;
-                    break;
-                }
-                Array.Copy(col2, col1, nCols);
-                //Scale row
-                row1 = ScaleRowOrColumn(positive, negative, col1, rowTarget, true);
-                //Scale column
-                col2 = ScaleRowOrColumn(positive, negative, row1, colTarget, false);
-                error = GRASError(nCols, col1, col2);
-            }
-
-            if (!converged)
-            {
-                //Note: Max iterations reached without convergence
-            }
-
-            // --- Final Matrix Construction ---
-            double[,] x = new double[nRows, nCols];
-            for (int i = 0; i < nRows; i++)
-            {
-                for (int j = 0; j < nCols; j++)
-                {
-                    double pos_part = row1[i] * positive[i, j] * col2[j];
-                    double inv_r = row1[i] == 0 ? 1.0 : row1[i];
-                    double inv_s = col2[j] == 0 ? 1.0 : col2[j];
-                    double neg_part = negative[i, j] / (inv_r * inv_s);
-                    x[i, j] = pos_part - neg_part;
-                }
-            }
-
-            ExoRemove(false, x, null, null, exo, ni, nj);
-            iterations = iter;
-
-            error2 = GRASError2(nRows, nCols, x, r3, c3);
-
-            return x;
-        }
-
-        private static double GRASError2(int nRows, int nCols, double[,] x, double[] r3, double[] c3)
-        {
-            double error2 = 0d;
-            for (int i = 0; i < nRows; i++)
-            {
-                double sum = 0d;
-                for (int j = 0; j < nCols; j++)
-                {
-                    sum += x[i, j];
-                }
-                error2 = Math.Max(error2, Math.Abs(sum - r3[i]));
-            }
-            for (int j = 0; j < nCols; j++)
-            {
-                double sum = 0d;
-                for (int i = 0; i < nRows; i++)
-                {
-                    sum += x[i, j];
-                }                
-                error2 = Math.Max(error2, Math.Abs(sum - c3[j]));
-            }
-
-            return error2;
-        }
-
-        private static double GRASError(int nn, double[] s1, double[] s2)
-        {
-            double error = 0;
-            for (int j = 0; j < nn; j++) error = Math.Max(error, Math.Abs(s2[j] - s1[j]));
-            return error;
-        }
-
-        /// <summary>
-        /// Findes the factor (solving a second order equation if the signs diverge) that makes the
-        /// row or column match its target.
-        /// </summary>
-        private static double[] ScaleRowOrColumn(double[,] positive, double[,] negative, double[] rowOrColumn, double[] target, bool rowMode)
-        {            
-            int ni = rowMode ? positive.GetLength(0) : positive.GetLength(1);
-            int nj = rowMode ? positive.GetLength(1) : positive.GetLength(0);
-            double[] result = new double[ni]; //a little bit wasteful
-            
-            double[] invV = new double[nj]; //a little bit wasteful
-            for (int j = 0; j < nj; j++) invV[j] = 1.0 / rowOrColumn[j]; //faster to reuse the division later on in hot loop           
-
-            for (int i = 0; i < ni; i++)
-            {
-                double positiveSum = 0;
-                double negativeSum = 0;                
-
-                for (int j = 0; j < nj; j++)
-                {                    
-                    int row = rowMode ? i : j;
-                    int col = rowMode ? j : i;
-                    double v = rowOrColumn[j];
-                    double vInverted = v == 0 ? 1.0 : invV[j]; //1 is arbitray here
-                    positiveSum += positive[row, col] * v;
-                    negativeSum += negative[row, col] * vInverted;
-                }
-
-                double targetI = target[i];                
-                if (positiveSum != 0)
-                {
-                    if (negativeSum != 0d)
-                    {
-                        //positiveSum != 0, negativeSum != 0 (both positives and negatives)
-                        result[i] = (targetI + Math.Sqrt(targetI * targetI + 4 * positiveSum * negativeSum)) / (2 * positiveSum);
-                    }
-                    else
-                    {
-                        //positiveSum != 0, negativeSum == 0 (no negatives)
-                        if (targetI <= 0d) result[i] = 0d; 
-                        else result[i] = targetI / positiveSum;
-                    }
-                }
-                else
-                {
-                    //positiveSum == 0, negativeSum != 0 (no positives, possibly all zeros)
-                    //positiveSum == 0, negativeSum == 0
-                    if (targetI == 0d)
-                    {
-                        if (positiveSum == 0 && negativeSum == 0) result[i] = 1d; // neutral scaling
-                        else result[i] = 0d; // or small epsilon
-                    }
-                    else
-                    {
-                        result[i] = -negativeSum / targetI;
-                    }
-                }
-            }
-            return result;
-        }
 
         private static double RasErrors(double[,] x, double[] r2, double[] c2, int ni, int nj)
         {
@@ -1570,29 +1121,12 @@ namespace Gekko
             }
         }
 
-        private static void ExoRemove2(int ni, int nj, double[,] x, double[,] exo)
-        {
-            if (exo != null)
-            {
-                // Restore fixed cells
-                for (int i = 0; i < ni; i++)
-                {
-                    for (int j = 0; j < nj; j++)
-                    {
-                        if (!G.IsNumericalError(exo[i, j]))
-                        {
-                            x[i, j] = exo[i, j];
-                        }
-                    }
-                }
-            }
-        }
 
         /// <summary>
         /// Removes inside x (setting to 0) and restores exogenized cells, while adjusting row and col sums
         /// </summary>
         private static void ExoRemove(bool remove, double[,] x, double[] adjR, double[] adjC, double[,] exo, int ni, int nj)
-        {            
+        {
             if (exo != null)
             {
                 if (remove)
@@ -1660,7 +1194,120 @@ namespace Gekko
 
             return exo;
         }
+    }
 
+    /// <summary>
+    /// TTH: For GRAS, this introduces a solver for the rows/cols in case we have constraints that are dissimilar in absolute size.
+    /// It involves a Newton step, which is ok in itself, but the whole thing ought to be tested well before unleashed.
+    /// In normal cases like c11*f + c12*f - c13/f = tot, the f's solve as a quadratic. When the constraints are not simple additive
+    /// like here, exponents of f must be used to be 100% correct, like ...*f^(0.342). That is what the solver handles.
+    /// </summary>
+    public static class OptimizePreciseEntropy
+    {        
+        // For one constraint sum(coefficient * cell) = target, the exact minimum entropy step scales each cell by
+        // exp(+|coefficient| * lambda) if its term (coefficient * cell) has the same sign as the target, and by
+        // exp(-|coefficient| * lambda) if it has the opposite sign. When all coefficients have the same size, this is the
+        // closed-form GRAS factor, so these methods are only used for constraints with coefficients of different sizes.
+        // Like GRASScaleConstraint(), everything is done in the orientation where the target is >= 0, so flipping the sign
+        // of all cells and targets still gives exactly the same result with signs flipped.     
+
+        /// <summary>
+        /// True if the (non-zero) coefficients of the constraint do not all have the same size.
+        /// </summary>
+        public static bool GRASPreciseNeeded(OptimizeConstraint constraint)
+        {
+            for (int n = 1; n < constraint.coefficients.Count; n++)
+            {
+                if (Math.Abs(constraint.coefficients[n]) != Math.Abs(constraint.coefficients[0])) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Exact minimum entropy step for one constraint with coefficients of different sizes (cells are scaled in place).
+        /// lambda is found by a safeguarded Newton method, so that |sum - target| &lt; tol. target is abs(target), and flip
+        /// tells whether the terms must be sign-flipped to match that orientation (as in GRASScaleConstraint()).
+        /// f is the closed-form GRAS factor (0 &lt; f &lt; infinity), used for the starting guess.
+        /// </summary>
+        public static void GRASPreciseStep(double[] x, OptimizeConstraint constraint, bool flip, double target, double f, double tol)
+        {
+            const int maxNewtonIterations = 100;
+
+            //Starting guess: lambda as if all coefficients had their average size (weighted by abs(term)), so that the
+            //cells move as with the closed-form factor f
+            double absSum = 0d; //sum of abs(terms)
+            double sizeSum = 0d; //sum of abs(terms) * abs(coefficients)
+            double maxSize = 0d; //largest abs(coefficient) with a non-zero term
+            for (int n = 0; n < constraint.cells.Count; n++)
+            {
+                double term = Math.Abs(constraint.coefficients[n] * x[constraint.cells[n]]);
+                if (term == 0d) continue;
+                double size = Math.Abs(constraint.coefficients[n]);
+                absSum += term;
+                sizeSum += term * size;
+                maxSize = Math.Max(maxSize, size);
+            }
+            double lambda = Math.Log(f) * absSum / sizeSum;
+            double maxStep = 1d / maxSize; //so that no cell changes by more than a factor e in one Newton step
+
+            //Safeguarded Newton: the sum increases with lambda, so [lo, hi] always brackets the solution. If a Newton step
+            //would leave the bracket, we bisect instead.
+            double lo = double.NegativeInfinity;
+            double hi = double.PositiveInfinity;
+            for (int i = 0; i < maxNewtonIterations; i++)
+            {
+                double sum; double derivative;
+                GRASPreciseSum(x, constraint, flip, lambda, out sum, out derivative);
+                double h = sum - target;
+                if (Math.Abs(h) < tol) break; //solved within the global tolerance
+                if (h < 0d) lo = lambda;
+                else hi = lambda;
+                double step = -h / derivative;
+                if (step > maxStep) step = maxStep;
+                if (step < -maxStep) step = -maxStep;
+                double next = lambda + step;
+                if (!(next > lo && next < hi)) next = 0.5d * (lo + hi);
+                lambda = next;
+            }
+
+            for (int n = 0; n < constraint.cells.Count; n++)
+            {
+                int k = constraint.cells[n];
+                double term = constraint.coefficients[n] * x[k];
+                if (flip) term = -term;
+                double size = Math.Abs(constraint.coefficients[n]);
+                if (term > 0d) x[k] *= Math.Exp(size * lambda); //same sign as the target
+                else if (term < 0d) x[k] *= Math.Exp(-size * lambda); //opposite sign. Zeros are not touched
+            }
+        }
+
+        /// <summary>
+        /// The sum of the (orientation-flipped) terms if the cells were scaled with lambda as in GRASPreciseStep(), and its
+        /// derivative with respect to lambda (always > 0).
+        /// </summary>
+        private static void GRASPreciseSum(double[] x, OptimizeConstraint constraint, bool flip, double lambda, out double sum, out double derivative)
+        {
+            sum = 0d;
+            derivative = 0d;
+            for (int n = 0; n < constraint.cells.Count; n++)
+            {
+                double term = constraint.coefficients[n] * x[constraint.cells[n]];
+                if (flip) term = -term;
+                double size = Math.Abs(constraint.coefficients[n]);
+                if (term > 0d)
+                {
+                    double e = term * Math.Exp(size * lambda);
+                    sum += e;
+                    derivative += size * e;
+                }
+                else if (term < 0d)
+                {
+                    double e = term * Math.Exp(-size * lambda); //e < 0
+                    sum += e;
+                    derivative -= size * e;
+                }
+            }
+        }
     }
 }
 

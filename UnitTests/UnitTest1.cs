@@ -26025,7 +26025,7 @@ print(df2)
             //Testing for missing subseries, subseries with missing values.
             //A missing subseries or subseries == missing will fail for both rowtotals and coltotals
             //A cell with missing value will always fail.
-            //A missing cell will normally be treated as if it was == 0, but with option %strict = 'yes',
+            //A missing cell will normally be treated as if it was == 0, but with option %strictmiss = 'yes',
             //  it will fail. A missing input cell will still be missing in the output.
             List<string> rows = new List<string>() { "a", "b", "c" };
             List<string> cols = new List<string>() { "a", "b", "c", "d" };
@@ -26046,8 +26046,8 @@ print(df2)
                 I("rowsum[a]= 9;"); I("rowsum[b]= 15;"); I("rowsum[c]= 26;");
                 I("colsum = series(1);");
                 I("colsum[a]= 10;"); I("colsum[b]= 16;"); I("colsum[c]= 20;"); I("colsum[d]= 4;");
-                string code1 = "io1a_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras',  %tol = 0.0000000000000001));";
-                string code2 = "io1a_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras',  %tol = 0.0000000000000001, %strict = 'yes'));";
+                string code1 = "io1a_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras',  %tol = 0.0000000000001));";
+                string code2 = "io1a_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras',  %tol = 0.0000000000001, %strictmiss = 'yes'));";
                                 
                 if (i == 0)
                 {
@@ -26163,7 +26163,7 @@ print(df2)
             //x[2, 1] = x[2, 1] + 3; u[2] = u[2] + 3; v[1] = v[1] + 3;
 
             //maxiter = 1000;
-            //limit = 0.0000000000000001;
+            //limit = 0.0000000000001;
             //print x;
             //y = GRAS(x, u, v, maxiter, limit); 
             //print y;
@@ -26355,7 +26355,7 @@ print(df2)
 
                 if (ii == 1)
                 {
-                    I("io1a_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras', %tol = 0.0000000000000001));");
+                    I("io1a_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras', %tol = 0.0000000000001));");
                     I("prt <n> io1a_gras;");
                 }
 
@@ -26363,13 +26363,13 @@ print(df2)
                 {
                     I("#exo2 = (  ('c','b'), ('b','a')  );");
 
-                    I("io2a_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras', %tol = 0.0000000000000001));");
+                    I("io2a_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras', %tol = 0.0000000000001));");
                     I("prt <n> io2a_gras;");
 
                     I("io2a_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'entropy', %tol = 0.0001));");
                     I("prt <n> io2a_entropy;"); //This one is BAD, does not converge with status 7...
 
-                    I("io2b_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras', #exo = #exo2, %tol = 0.0000000000000001));");
+                    I("io2b_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras', #exo = #exo2, %tol = 0.0000000000001));");
                     I("prt <n> io2b_gras;");
 
                 }
@@ -26393,6 +26393,7 @@ print(df2)
                     }
                     else if (ii == 1)
                     {
+                        //See Gauss program above
                         double deltaHere2 = 0.0000001d;
                         Assert.AreEqual(-0.65964417, (O.GetIVariableFromString("io1a_gras[a,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
                         Assert.AreEqual(3.1093591, (O.GetIVariableFromString("io1a_gras[a,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
