@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -15,7 +15,7 @@ namespace Gekko
         public EOptimizeType type = EOptimizeType.Ras; //default
         public double toleranceAbsolute = 0.0001d;  //absolute
         public bool treatNaNAs0 = false;
-        public int rasGrasMaxIterations = int.MaxValue;
+        public int rasGrasMaxIterations = 10000; //shold be more than enough as a default
         public int rasGrasMinIterations = 0;
         public string hack = null;
         public double epsilon = 0.0001d; //for hack 
@@ -32,7 +32,72 @@ namespace Gekko
         SqRel,
         DistDif,
         DistRel,
-        
+
+    }
+
+    /// <summary>
+    /// The cells to be balanced, in long format: one entry per existing cell, in any order (cell number k = 0, 1, 2, ...).
+    /// Nothing here assumes 2 dimensions: pos[k] holds the cell's position in each dimension's name list (now {row, col}).
+    /// Non-existing cells are simply not in the table, so they are never created.
+    /// </summary>
+    public class OptimizeCells
+    {
+        public List<MultidimElement> keys = new List<MultidimElement>(); //for writing results back
+        public List<int[]> pos = new List<int[]>(); //e.g. {i, j}: index in rowNames and colNames
+        public List<double> values = new List<double>();
+        public Dictionary<MultidimElement, int> index = new Dictionary<MultidimElement, int>(); //key --> cell number
+
+        public int Count { get { return values.Count; } }
+
+        public void Add(MultidimElement key, int[] position, double value)
+        {
+            index.Add(key, values.Count);
+            keys.Add(key);
+            pos.Add(position);
+            values.Add(value);
+        }
+
+        /// <summary>
+        /// Dense ni x nj matrix, with 0 for non-existing cells. Only used for the methods that still work on dense matrices.
+        /// </summary>
+        public double[,] ToDense(int ni, int nj)
+        {
+            double[,] a = new double[ni, nj];
+            for (int k = 0; k < Count; k++) a[pos[k][0], pos[k][1]] = values[k];
+            return a;
+        }
+
+        /// <summary>
+        /// Picks the values of the existing cells out of a dense ni x nj matrix.
+        /// </summary>
+        public double[] FromDense(double[,] a)
+        {
+            double[] x = new double[Count];
+            for (int k = 0; k < Count; k++) x[k] = a[pos[k][0], pos[k][1]];
+            return x;
+        }
+    }
+
+    /// <summary>
+    /// One linear constraint (one row in the constraint table): sum over n of coefficients[n] * x[cells[n]] = target.
+    /// Row sums and col sums are constraints with all coefficients = 1.
+    /// </summary>
+    public class OptimizeConstraint
+    {
+        public string name = null; //for messages, e.g. "row 'a'"
+        public List<int> cells = new List<int>(); //cell numbers in OptimizeCells
+        public List<double> coefficients = new List<double>();
+        public double target = 0d;
+    }
+
+    /// <summary>
+    /// Outcome of a GRAS step, or of a GRAS run.
+    /// </summary>
+    public enum EGrasStatus
+    {
+        Ok,
+        Infeasible, //a constraint has no terms with the same sign as its target, so it can never be met
+        Diverged //cells have grown to infinity (or NaN), so the constraints cannot all be met without changing signs
     }
 
     class Optimize
@@ -121,10 +186,9 @@ namespace Gekko
 
             foreach (GekkoTime t in new GekkoTimeIterator(t1, t2))
             {
-                double[,] a_array = new double[rowNames_list.Count, colNames_list.Count];
+                OptimizeCells cells = new OptimizeCells(); //one entry per existing cell (long format)
                 double[] rowSums_array = new double[rowNames_list.Count];
                 double[] colSums_array = new double[colNames_list.Count];
-                Dictionary<MultidimElement, bool> nonExist = new Dictionary<MultidimElement, bool>();
 
                 for (int ni = 0; ni < rowNames_list.Count; ni++)
                 {
@@ -141,20 +205,17 @@ namespace Gekko
                         if (ts != null)
                         {
                             d = ts.GetDataSimple(t);
+                            if (G.IsNumericalError(d)) new Error("Input cell [" + si + "," + sj + "] has a missing value in period " + t);
+                            cells.Add(m, new int[] { ni, nj }, d);
                         }
                         else if (!o.strictExistence && (o.type == EOptimizeType.Ras || o.type == EOptimizeType.Gras))
                         {
-                            d = 0d;
-                            nonExist.Add(m, false);
+                            //Non-existing cell: it is not put in the table, so it works as a 0 that stays 0 (and is never created)
                         }
                         else
                         {
                             new Error("Could not extract input cell [" + si + "," + sj + "] in period " + t + ". For RAS/GRAS type, you may set %strict = 'no' to circumvent this.");
                         }
-
-                        if (G.IsNumericalError(d)) new Error("Input cell [" + si + "," + sj + "] has a missing value in period " + t);
-
-                        a_array[ni, nj] = d;
                     }
                 }
 
@@ -180,25 +241,21 @@ namespace Gekko
                     colSums_array[nj] = d;
                 }
 
-                double[,] xResult = Optimize2(a_array, rowSums_array, colSums_array, rowNames_list, colNames_list, constraints, weights, exo, t.ToString(), o);
+                double[] xResult = Optimize2(cells, rowSums_array, colSums_array, rowNames_list, colNames_list, constraints, weights, exo, t.ToString(), o);
 
-                for (int ni = 0; ni < rowNames_list.Count; ni++)
+                for (int k = 0; k < cells.Count; k++)
                 {
-                    string si = rowNames_list[ni];
-                    for (int nj = 0; nj < colNames_list.Count; nj++)
-                    {
-                        string sj = colNames_list[nj];
-                        double d = xResult[ni, nj];
-                        MultidimElement m = new MultidimElement(new string[] { si, sj });
-                        if (nonExist.ContainsKey(m)) continue; //Do not introduce a new cell
-                        (adjusted.dimensionsStorage.storage[m] as Series).SetData(t, d);
-                    }
+                    //Only existing cells are in the table, so no new cells are introduced
+                    (adjusted.dimensionsStorage.storage[cells.keys[k]] as Series).SetData(t, xResult[k]);
                 }
             }
             return adjusted;
         }
 
-        public static double[,] Optimize2(double[,] a, double[] rowSums, double[] colSums, List<string> rowNames, List<string> colNames, IVariable constraints3, IVariable weights3, IVariable exo3, string period, OptimizerOptions o)
+        /// <summary>
+        /// Returns the balanced values of the cells, in the same order as in 'cells'.
+        /// </summary>
+        public static double[] Optimize2(OptimizeCells cells, double[] rowSums, double[] colSums, List<string> rowNames, List<string> colNames, IVariable constraints3, IVariable weights3, IVariable exo3, string period, OptimizerOptions o)
         {
             //We could have strings like "[a,b] + [a,c] - 2*x[a,d] = 500". But maybe a more generic approach is better:
             //                           (('a','b'), ('a','c'), ('a', 'd', -2), 500),
@@ -212,21 +269,24 @@ namespace Gekko
             int nExo_OLD = 0;
             int nExo = 0;
             double[,] weights = null;
-            int ni = a.GetLength(0);
-            int nj = a.GetLength(1);
+            int ni = rowNames.Count;
+            int nj = colNames.Count;
             int nr = rowSums.Length; //rowTotals run over i
             int nc = colSums.Length; //colTotals run over j
             if (ni != nr) new Error("Cells have " + ni + " rows, row totals have " + nr + " rows");
             if (nj != nc) new Error("Cells have " + nj + " cols, col totals have " + nr + " cols");
             double toti = 0d; //sum of row sums
             double totj = 0d; //sum of col sums
+            for (int k = 0; k < cells.Count; k++)
+            {
+                if (o.treatNaNAs0 && G.IsNumericalError(cells.values[k])) cells.values[k] = 0d;
+            }
             for (int i = 0; i < ni; i++)
             {
                 if (o.treatNaNAs0 && G.IsNumericalError(rowSums[i])) rowSums[i] = 0d;
                 toti += rowSums[i];
                 for (int j = 0; j < nj; j++)
                 {
-                    if (o.treatNaNAs0 && G.IsNumericalError(a[i, j])) a[i, j] = 0d;
                     if (i == 0)
                     {
                         if (o.treatNaNAs0 && G.IsNumericalError(colSums[j])) colSums[j] = 0d;
@@ -236,6 +296,14 @@ namespace Gekko
                 }
             }
             if (Math.Abs(toti - totj) > o.toleranceAbsolute) new Error("Row totals sum to " + toti + ", whereas column totals sum sum to " + totj + ", with abs difference " + Math.Abs(toti - totj) + ". Tolerance " + o.toleranceAbsolute + " exceeded, and the algorithm was not started due to non-meaningful input data (given the tolerance level).");
+
+            if (o.type == EOptimizeType.Gras)
+            {
+                //GRAS works directly on the table of cells and a table of linear constraints (no dense matrix)
+                return Optimize2Gras(cells, rowSums, colSums, rowNames, colNames, constraints3, weights3, exo3, period, o);
+            }
+
+            double[,] a = cells.ToDense(ni, nj); //The other methods still work on a dense matrix (non-existing cells are 0)
 
             int ONE = 1;
             int niPlusNj = ni + nj;
@@ -495,19 +563,7 @@ namespace Gekko
                 if (iterations == -1) new Error("Optimization " + period + " (" + o.type + ") failed on " + ni + "x" + nj + " cells" + sExtra + " using " + o.rasGrasMaxIterations + " iteration" + G.S(iterations) + " with error " + error.ToString("G8") + " in " + G.Seconds(t3));
                 G.Writeln2("Optimized " + period + " (" + o.type + ") " + ni + "x" + nj + " cells" + sExtra + " using " + iterations + " iteration" + G.S(iterations) + " with error " + error.ToString("G8") + " in " + G.Seconds(t3));
             }
-            else if (o.type == EOptimizeType.Gras)
-            {
-                if (nExtraConstraints > 0) new Error("You cannot use constraints with GRAS (but #exo is possible)");
-                if (nWeights > 0) new Error("You cannot use weights with GRAS (but #exo is possible)");
-                DateTime t3 = DateTime.Now;
-                int iterations; double error; double error2;
-                xResult = GRAS(a, rowSums, colSums, boundsLower, boundsUpper, boundsFactor, o.rasGrasMinIterations - 1, o.rasGrasMaxIterations - 1, o.toleranceAbsolute, out iterations, out error, out error2);
-                string sExtra = null;
-                if (nExo_OLD > 0) sExtra = " with " + nWeights + " constraints" + G.S(nExo_OLD);
-                if (exos.Count > 0) sExtra = " with " + exos.Count + " exogenization" + G.S(exos.Count);
-                if (iterations == -1) new Error("Optimization " + period + " (" + o.type + ") failed on " + ni + "x" + nj + " cells" + sExtra + " using " + o.rasGrasMaxIterations + " iteration" + G.S(iterations) + " with error " + error.ToString("G8") + " and error2 " + error2.ToString("G8") + " in " + G.Seconds(t3));
-                G.Writeln2("Optimized " + period + " (" + o.type + ") " + ni + "x" + nj + " cells" + sExtra + " using " + iterations + " iteration" + G.S(iterations) + " with error " + error.ToString("G8") + " and error2 " + error2.ToString("G8") + " in " + G.Seconds(t3));
-            }
+            //(GRAS is handled by Optimize2Gras() above)
             else
             {
                 double[] x1d = new double[niMultiplyNj];
@@ -564,7 +620,7 @@ namespace Gekko
                 }
             }
 
-            return xResult;
+            return cells.FromDense(xResult);
 
             void F(double[] x, ref double f, double[] g, object obj)
             {
@@ -705,6 +761,301 @@ namespace Gekko
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// GRAS on the table of cells, with a table of linear constraints (one constraint per row): first the row sums, then the
+        /// col sums, then the #constraints. Exogenous cells (#exo) are removed from the constraints first (coefficient * value is
+        /// subtracted from the targets), so they are never changed. Apart from building the row/col sums and finding a cell
+        /// by (row, col), nothing here assumes 2 dimensions.
+        /// </summary>
+        private static double[] Optimize2Gras(OptimizeCells cells, double[] rowSums, double[] colSums, List<string> rowNames, List<string> colNames, IVariable constraints3, IVariable weights3, IVariable exo3, string period, OptimizerOptions o)
+        {
+            int ni = rowNames.Count;
+            int nj = colNames.Count;
+            if (weights3 != null && O.ConvertToList(weights3).Count > 0) new Error("You cannot use weights with GRAS (but #exo and #constraints are possible)");
+
+            double[] x = cells.values.ToArray();
+
+            if (G.Equal(o.hack, "hack1"))
+            {
+                for (int k = 0; k < x.Length; k++) x[k] = Math.Max(o.epsilon, x[k]); //only existing cells
+            }
+
+            List<OptimizeConstraint> constraints = new List<OptimizeConstraint>();
+            AddSumConstraints(constraints, cells, 1, colNames, colSums, "col"); //col sums (dimension 1) --> we take cols first, to emulate the Gauss GRAS program
+            AddSumConstraints(constraints, cells, 0, rowNames, rowSums, "row"); //row sums (dimension 0)            
+
+            int nExtraConstraints = 0;
+            if (constraints3 != null)
+            {
+                foreach (IVariable temp1 in O.ConvertToList(constraints3))
+                {
+                    //(('a', 'b'), ('a', 'c'), ('a', 'd', -2), 500)
+                    Dictionary<int, double> coefficients = new Dictionary<int, double>(); //cell number --> coefficient (a cell may be mentioned more than once)
+                    double target = 0d; //So if not indicated, is implicitly understood as 0!
+                    List<IVariable> temp2 = O.ConvertToList(temp1);
+                    int c = -1;
+                    foreach (IVariable temp3 in temp2)
+                    {
+                        //('a', 'd', -2) or
+                        //500
+                        c++;
+                        if (temp3.Type() == EVariableType.Val)
+                        {
+                            if (c != temp2.Count - 1) new Error("Expected value to be last element");
+                            target = O.ConvertToVal(temp3);
+                        }
+                        else
+                        {
+                            List<IVariable> temp4 = O.ConvertToList(temp3);
+                            if (temp4.Count != 2 && temp4.Count != 3) new Error("Expected list with 2 or 3 elements");
+                            double d = 1d; //coefficient
+                            if (temp4.Count == 3) d = O.ConvertToVal(temp4[2]);
+                            int k = FindCell(cells, rowNames, colNames, temp4, "Constraint");
+                            if (k < 0) continue; //a non-existing cell is 0 and stays 0, so it does not matter
+                            coefficients.TryGetValue(k, out double d0);
+                            coefficients[k] = d0 + d;
+                        }
+                    }
+                    OptimizeConstraint constraint = new OptimizeConstraint();
+                    constraint.name = "constraint #" + (nExtraConstraints + 1);
+                    constraint.target = target;
+                    foreach (KeyValuePair<int, double> kvp in coefficients)
+                    {
+                        if (kvp.Value == 0d) continue; //coefficient 0: the cell is not part of the constraint
+                        constraint.cells.Add(kvp.Key);
+                        constraint.coefficients.Add(kvp.Value);
+                    }
+                    constraints.Add(constraint);
+                    nExtraConstraints++;
+                }
+            }
+
+            HashSet<int> exos = new HashSet<int>(); //cell numbers
+            if (exo3 != null)
+            {
+                foreach (IVariable temp1 in O.ConvertToList(exo3))
+                {
+                    //('a', 'b')
+                    List<IVariable> temp2 = O.ConvertToList(temp1);
+                    if (temp2.Count < 2 || temp2.Count > 3) new Error("Expected 2 or 3 elements regarding exo variables");
+                    if (temp2.Count == 3) new Error("#exo with factor only implemented for 'ras' at the moment");
+                    int k = FindCell(cells, rowNames, colNames, temp2, "Constraint");
+                    if (k >= 0) exos.Add(k); //a non-existing cell is 0 and stays 0 anyway
+                }
+            }
+            ExoRemoveFromConstraints(constraints, x, exos);
+
+            DateTime t3 = DateTime.Now;
+            int iterations; double error; double error2; int worst; EGrasStatus status;
+            double[] xResult = GRASTable(x, constraints, o.rasGrasMinIterations - 1, o.rasGrasMaxIterations - 1, o.toleranceAbsolute, out iterations, out error, out error2, out worst, out status);
+            string sExtra = null;
+            if (nExtraConstraints > 0) sExtra += " with " + nExtraConstraints + " constraint" + G.S(nExtraConstraints);
+            if (exos.Count > 0) sExtra += (sExtra == null ? " with " : " and ") + exos.Count + " exogenization" + G.S(exos.Count);
+            if (status == EGrasStatus.Infeasible)
+            {
+                OptimizeConstraint bad = constraints[worst];
+                new Error("Optimization " + period + " (" + o.type + ") failed on " + ni + "x" + nj + " cells" + sExtra + ": " + bad.name + " cannot reach its target " + bad.target.ToString("G8") + (exos.Count > 0 ? " (after subtracting #exo cells)" : "") + ", because it has no terms (coefficient * cell) with the same sign as the target, and GRAS never changes the sign of a cell. Its sum is " + GRASSum(xResult, bad).ToString("G8") + ".");
+            }
+            if (status == EGrasStatus.Diverged)
+            {
+                new Error("Optimization " + period + " (" + o.type + ") failed on " + ni + "x" + nj + " cells" + sExtra + ": the cells in " + constraints[worst].name + " grew without bound (overflow). The constraints probably cannot all be met without changing the sign of some cells, or they contradict each other.");
+            }
+            if (iterations == -1) new Error("Optimization " + period + " (" + o.type + ") failed on " + ni + "x" + nj + " cells" + sExtra + " using " + o.rasGrasMaxIterations + " iteration" + G.S(o.rasGrasMaxIterations) + " with error " + error.ToString("G8") + " and error2 " + error2.ToString("G8") + " (largest gap in " + constraints[worst].name + ") in " + G.Seconds(t3));
+            G.Writeln2("Optimized " + period + " (" + o.type + ") " + ni + "x" + nj + " cells" + sExtra + " using " + iterations + " iteration" + G.S(iterations) + " with error " + error.ToString("G8") + " and error2 " + error2.ToString("G8") + " in " + G.Seconds(t3));
+            return xResult;
+        }
+
+        /// <summary>
+        /// Adds one sum constraint per element in dimension 'dim' (dim = 0: row sums, dim = 1: col sums, and later
+        /// possibly more dimensions), with coefficient 1 on each cell.
+        /// </summary>
+        private static void AddSumConstraints(List<OptimizeConstraint> constraints, OptimizeCells cells, int dim, List<string> names, double[] sums, string label)
+        {
+            OptimizeConstraint[] temp = new OptimizeConstraint[sums.Length];
+            for (int i = 0; i < sums.Length; i++)
+            {
+                temp[i] = new OptimizeConstraint();
+                temp[i].name = label + " '" + names[i] + "'";
+                temp[i].target = sums[i];
+            }
+            for (int k = 0; k < cells.Count; k++)
+            {
+                OptimizeConstraint constraint = temp[cells.pos[k][dim]];
+                constraint.cells.Add(k);
+                constraint.coefficients.Add(1d);
+            }
+            constraints.AddRange(temp);
+        }
+
+        /// <summary>
+        /// Finds the cell number of ('row', 'col', ...) in the table, or -1 if the cell does not exist (a non-existing cell is 0).
+        /// </summary>
+        private static int FindCell(OptimizeCells cells, List<string> rowNames, List<string> colNames, List<IVariable> element, string what)
+        {
+            string s0 = O.ConvertToString(element[0]);
+            int i0 = rowNames.FindIndex(x => G.Equal(x, s0));
+            if (i0 < 0) new Error(what + ": could not find '" + s0 + "' as row name");
+            string s1 = O.ConvertToString(element[1]);
+            int i1 = colNames.FindIndex(x => G.Equal(x, s1));
+            if (i1 < 0) new Error(what + ": could not find '" + s1 + "' as col name");
+            int k;
+            if (cells.index.TryGetValue(new MultidimElement(new string[] { rowNames[i0], colNames[i1] }), out k)) return k;
+            return -1;
+        }
+
+        /// <summary>
+        /// Removes the exogenous cells from the constraints, subtracting coefficient * value from the targets.
+        /// After that, the GRAS steps never touch the exogenous cells.
+        /// </summary>
+        private static void ExoRemoveFromConstraints(List<OptimizeConstraint> constraints, double[] x, HashSet<int> exos)
+        {
+            if (exos.Count == 0) return;
+            foreach (OptimizeConstraint constraint in constraints)
+            {
+                for (int n = constraint.cells.Count - 1; n >= 0; n--)
+                {
+                    int k = constraint.cells[n];
+                    if (!exos.Contains(k)) continue;
+                    constraint.target -= constraint.coefficients[n] * x[k];
+                    constraint.cells.RemoveAt(n);
+                    constraint.coefficients.RemoveAt(n);
+                }
+            }
+        }
+
+        /// <summary>
+        /// GRAS on a table of cells x and a list of linear constraints, taking one constraint at a time. Each constraint gets a
+        /// factor f > 0: cells whose term (coefficient * cell) has the same sign as the target are multiplied by f, cells whose term
+        /// has the opposite sign are divided by f, so that the constraint holds. Signs never change, and zeros stay zero.
+        /// For row and col sums this is standard GRAS. With coefficients of different sizes (in #constraints), it is the
+        /// KRAS-like simplification (meets the constraints, but is not exactly minimum entropy).
+        /// Flipping the sign of all cells and all targets gives exactly (bit for bit) the same result with signs flipped.
+        /// error is the largest absolute gap |sum - target| met during the last pass, error2 the largest gap at the end.
+        /// worst is the constraint with the largest gap at the end, or the constraint where the run stopped if status is not Ok.
+        /// </summary>
+        static double[] GRASTable(double[] x0, List<OptimizeConstraint> constraints, int iterMin, int iterMax, double tol, out int iterations, out double error, out double error2, out int worst, out EGrasStatus status)
+        {
+            iterations = -1; //signals failure
+            worst = -1;
+            status = EGrasStatus.Ok;
+            double[] x = (double[])x0.Clone();
+
+            error = double.NaN;
+            for (int iter = 0; iter < iterMax; iter++)
+            {
+                error = 0d;
+                for (int c = 0; c < constraints.Count; c++)
+                {
+                    double gap = GRASScaleConstraint(x, constraints[c], tol, out status);
+                    if (status != EGrasStatus.Ok)
+                    {
+                        worst = c;
+                        break;
+                    }
+                    error = Math.Max(error, Math.Abs(gap));
+                }
+                if (status != EGrasStatus.Ok) break; //no point in going on
+                if (error < tol && iter >= iterMin)
+                {
+                    iterations = iter + 1;
+                    break;
+                }
+            }
+
+            error2 = 0d;
+            int largest = 0;
+            for (int c = 0; c < constraints.Count; c++)
+            {
+                double gap = Math.Abs(GRASSum(x, constraints[c]) - constraints[c].target);
+                if (gap > error2)
+                {
+                    error2 = gap;
+                    largest = c;
+                }
+            }
+            if (status == EGrasStatus.Ok) worst = largest;
+            return x;
+        }
+
+        /// <summary>
+        /// One GRAS step for one constraint (cells are scaled in place). Returns the gap (sum - target) before the step.
+        /// status = Infeasible if the constraint has no terms with the same sign as the target: since signs never change
+        /// and zeros stay zero, such a constraint can never be met. status = Diverged if the sum is infinite or NaN (overflow).
+        /// The step is done in the orientation where the target is >= 0 ('same' = terms with the target's sign). So if the signs
+        /// of all cells and targets are flipped, exactly the same numbers are computed, and the result is exactly the same with
+        /// signs flipped. (This only relies on rounding being symmetric around 0, which it is in IEEE double arithmetic.)
+        /// </summary>
+        private static double GRASScaleConstraint(double[] x, OptimizeConstraint constraint, double tol, out EGrasStatus status)
+        {
+            double positiveSum = 0d; //sum of positive terms (coefficient * cell)
+            double negativeSum = 0d; //sum of abs(negative terms)
+            for (int n = 0; n < constraint.cells.Count; n++)
+            {
+                double term = constraint.coefficients[n] * x[constraint.cells[n]];
+                if (term > 0d) positiveSum += term;
+                else negativeSum -= term;
+            }
+            double gap = positiveSum - negativeSum - constraint.target;
+            status = EGrasStatus.Ok;
+            if (double.IsNaN(gap) || double.IsInfinity(gap))
+            {
+                status = EGrasStatus.Diverged; //some cells have overflowed
+                return gap;
+            }
+            if ((positiveSum == 0d && constraint.target > tol) || (negativeSum == 0d && constraint.target < -tol))
+            {
+                status = EGrasStatus.Infeasible;
+                return gap;
+            }
+            if (positiveSum + negativeSum == 0d) return gap; //nothing to scale
+
+            //Orientation: flip if target < 0. For target = 0, flip if positiveSum < negativeSum (if they are equal, f = 1 anyway).
+            bool flip = constraint.target < 0d || (constraint.target == 0d && positiveSum < negativeSum);
+            double same = flip ? negativeSum : positiveSum; //sum of abs(terms) with the same sign as the target
+            double opposite = flip ? positiveSum : negativeSum; //sum of abs(terms) with the opposite sign
+            double f = GRASFactor(same, opposite, Math.Abs(constraint.target));
+            for (int n = 0; n < constraint.cells.Count; n++)
+            {
+                int k = constraint.cells[n];
+                double term = constraint.coefficients[n] * x[k];
+                if (flip) term = -term;
+                if (term > 0d) x[k] *= f; //same sign as the target
+                else if (term < 0d) x[k] /= f; //opposite sign. Zeros are not touched
+            }
+            return gap;
+        }
+
+        /// <summary>
+        /// The factor f > 0 so that f * same - opposite / f = target, for target >= 0 (positive root of a second order equation).
+        /// 'same' is the sum of abs(terms) with the same sign as the target, 'opposite' the sum of abs(terms) with the opposite sign.
+        /// With target >= 0 the formula does not lose precision by cancellation, and it is written with the ratios target / same
+        /// and opposite / same, so that very small or very large cell values do not underflow or overflow.
+        /// f = 0 sets the same-sign terms to 0 (only such terms and target = 0), f = infinity sets the opposite terms to 0
+        /// (no same-sign terms and target close to 0). Infeasible constraints are caught before this is called.
+        /// </summary>
+        private static double GRASFactor(double same, double opposite, double target)
+        {
+            if (target == 0d && same == opposite) return 1d; //exactly 1 (so that the two orientations give the same result)
+            if (same > 0d)
+            {
+                double t = target / same;
+                double o = opposite / same;
+                return (t + Math.Sqrt(t * t + 4d * o)) / 2d; //same root as (target + sqrt(target^2 + 4 * same * opposite)) / (2 * same)
+            }
+            if (opposite > 0d) return double.PositiveInfinity;
+            return 1d; //no non-zero terms: nothing to scale
+        }
+
+        /// <summary>
+        /// Sum of coefficient * cell for a constraint.
+        /// </summary>
+        private static double GRASSum(double[] x, OptimizeConstraint constraint)
+        {
+            double sum = 0d;
+            for (int n = 0; n < constraint.cells.Count; n++) sum += constraint.coefficients[n] * x[constraint.cells[n]];
+            return sum;
         }
 
         public static double Theta(double x)
@@ -984,6 +1335,9 @@ namespace Gekko
             return x;
         }
 
+        /// <summary>
+        /// Old dense version of GRAS (row and col sums only). Not used anymore (see GRASTable()), but kept for comparison.
+        /// </summary>
         static double[,] GRAS(double[,] a, double[] r3, double[] c3, double[] boundsLower, double[] boundsUpper, double[] boundsFactor, int iterMin, int iterMax, double tol, out int iterations, out double error, out double error2)
         {
             iterations = -1; //signals failure
