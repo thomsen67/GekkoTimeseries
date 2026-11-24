@@ -26383,7 +26383,7 @@ print(df2)
                 {
                     double deltaHere = 0.0001d;  //!! adjust this if convergence criteria change!!
                     int year = 2020;
-                    double sum = 60d;
+                    double sum = 6d;
                     List<string> rows = new List<string>() { "a", "b", "c" };
                     List<string> cols = new List<string>() { "a", "b", "c", "d" };
                     I("reset;");
@@ -26440,12 +26440,12 @@ print(df2)
                         I("prt <n> io;");
                         if (sign == 0)
                         {
-                            I("#constraints1 = (  (  ('a','a',-1), ('a','b',1), 0  ),  (  ('b','d',2) ,('c','d',2), " + (2 * sum) + "  )  );");  //[a,a]==[a,b] and [b,d]+[c,d]=50.
+                            I("#constraints1 = (  (  ('a','a',-1), ('a','b',1), 0  ),  (  ('b','d',2) ,('c','d',2), " + (2 * sum) + "  )  );");  //[a,a]==[a,b] and [b,d]+[c,d]=12
                             I("#constraints2 = (  (  ('a','a'), 10  ),  );");
                         }
                         else
                         {
-                            I("#constraints1 = (  (  ('a','a',-1), ('a','b',1), 0  ),  (  ('b','d',2) ,('c','d',2), " + (-2 * sum) + "  )  );");  //[a,a]==[a,b] and [b,d]+[c,d]=-50.
+                            I("#constraints1 = (  (  ('a','a',-1), ('a','b',1), 0  ),  (  ('b','d',2) ,('c','d',2), " + (-2 * sum) + "  )  );");  //[a,a]==[a,b] and [b,d]+[c,d]=-12
                             I("#constraints2 = (  (  ('a','a'), -10  ),  );");
                         }
                         I("#exo = (  ('a','a'),  );");
@@ -26502,6 +26502,15 @@ print(df2)
                         if (sign == 1) Helper_Negate("io0b_entropy");
                         I("prt <n> io0b_entropy;");
 
+                        I("io0b_gras = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints1, %type = 'gras', %preciseCond = 'yes'));");
+                        if (sign == 1) Helper_Negate("io0b_gras");
+                        I("prt <n> io0b_gras;");
+
+                        //The following is actually not precise if the coefficients of any restriction differ in abs size. Here, they do not differ, so the results are the same.
+                        I("io0b_gras_nonprecise = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints1, %type = 'gras'));");
+                        if (sign == 1) Helper_Negate("io0b_gras_nonprecise");
+                        I("prt <n> io0b_gras_nonprecise;");
+
                         // -----
 
                         I("io0c_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exo, %type = 'entropy'));"); //#exo does not work?                                
@@ -26554,6 +26563,8 @@ print(df2)
                         {
                             Helper_CompareCells("io0a_ras", "io0a_entropy", deltaHere, rows, cols, t);
                             Helper_CompareCells("io0a_ras", "io0a_rasw0", deltaHere, rows, cols, t);
+                            Helper_CompareCells("io0b_entropy", "io0b_gras", deltaHere, rows, cols, t);
+                            Helper_CompareCells("io0b_entropy", "io0b_gras_nonprecise", deltaHere, rows, cols, t);
                             Helper_CompareCells("io0c_ras", "io0a_rasw1", deltaHere, rows, cols, t);
                             Helper_CompareCells("io0a_ras", "io0a_gras", deltaHere, rows, cols, t);
                             Helper_CompareCells("io0d_entropy", "io0c_ras", deltaHere, rows, cols, t);

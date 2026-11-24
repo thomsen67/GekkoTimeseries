@@ -330,27 +330,30 @@ namespace Gekko
             double[] boundsFactor = G.CreateArrayDouble(niMultiplyNj, 1d); //only for 'ras' at the moment
             double[] boundsLower = new double[niMultiplyNj];
             double[] boundsUpper = new double[niMultiplyNj];
+
             for (int i = 0; i < ni; i++)
             {
                 for (int j = 0; j < nj; j++)
                 {
                     int k = i * nj + j;
                     double aij = a[i, j];
-                    if (false && o.type == EOptimizeType.Entropy)
+                    if (o.type == EOptimizeType.Entropy || o.type == EOptimizeType.Entropy2003)
                     {
+                        //The entropy objectives contain log(x/a), so they are only defined when each cell keeps the sign of its
+                        //start value. These bounds are their domain (the same problem as GRAS), not an extra restriction.
                         if (aij > 0)
                         {
-                            boundsLower[k] = 1e-12;       // Must stay positive
+                            boundsLower[k] = 1e-12 * aij; // Must stay positive (relative margin, so that a tiny start value is not below its bound)
                             boundsUpper[k] = double.PositiveInfinity;
                         }
                         else if (aij < 0)
                         {
                             boundsLower[k] = double.NegativeInfinity;
-                            boundsUpper[k] = -1e-12;      // Must stay negative
+                            boundsUpper[k] = 1e-12 * aij; // Must stay negative
                         }
                         else
                         {
-                            boundsLower[k] = 0;           // Structural zero
+                            boundsLower[k] = 0;           // Structural zero (also non-existing cells): otherwise it is a free variable with no cost
                             boundsUpper[k] = 0;
                         }
                     }
