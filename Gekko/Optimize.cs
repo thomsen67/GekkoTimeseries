@@ -90,6 +90,23 @@ namespace Gekko
     }
 
     /// <summary>
+    /// An exogenized cell (for GRAS). The part factor * value of the cell is held fixed: it is subtracted from the targets
+    /// before balancing, and added back afterwards. The rest, (1 - factor) * value, is balanced like any other cell.
+    /// factor = 1 (default): the whole cell is fixed. factor = 0: no exogenization. Must be between 0 and 1.
+    /// </summary>
+    public class OptimizeExo
+    {
+        public int cell; //cell number in OptimizeCells
+        public double factor = 1d;
+
+        public OptimizeExo(int cell, double factor)
+        {
+            this.cell = cell;
+            this.factor = factor;
+        }
+    }
+
+    /// <summary>
     /// Outcome of a GRAS step, or of a GRAS run.
     /// </summary>
     public enum EGrasStatus
@@ -370,7 +387,7 @@ namespace Gekko
                     boundsUpper[k] = a[i0, i1];
                     if (temp2.Count == 3)
                     {
-                        if (o.type != EOptimizeType.Ras) new Error("#exo with factor only implemented for 'ras' at the moment");
+                        if (o.type != EOptimizeType.Ras) new Error("#exo with factor only implemented for 'ras' and 'gras' at the moment");
                         double d = O.ConvertToVal(temp2[2]);
                         boundsFactor[k] = d;
                     }
@@ -614,6 +631,14 @@ namespace Gekko
                             }
                             else
                             {
+                                //NOTE (likely bug): with weights, the abs(aij) factor is dropped from the objective, and the gradient
+                                //does not match the objective. The derivative of weights[i, j] * Theta(xij / aij) with respect to xij
+                                //is weights[i, j] * Thetadiff(ratio) / aij, not weights[i, j] * Thetadiff(ratio). So the solver gets
+                                //an inconsistent gradient (unless abs(aij) = 1), and setting all weights = 1 does not give the same
+                                //result as no weights. Probably intended, consistent with the unweighted case above (a weight w then
+                                //works like an exponent 1/w on the factor the cell would otherwise get, x/a = m^(1/w)):
+                                //  f += weights[i, j] * Math.Abs(aij) * Theta(ratio);
+                                //  g[k] = weights[i, j] * Math.Sign(aij) * Thetadiff(ratio);
                                 f += weights[i, j] * Theta(ratio);
                                 g[k] = weights[i, j] * Thetadiff(ratio);
                             }
@@ -715,9 +740,9 @@ namespace Gekko
         }
 
         /// <summary>
-        /// GRAS on the table of cells, with a table of linear constraints (one constraint per row): first the row sums, then the
-        /// col sums, then the #constraints. Exogenous cells (#exo) are removed from the constraints first (coefficient * value is
-        /// subtracted from the targets), so they are never changed. Apart from building the row/col sums and finding a cell
+        /// GRAS on the table of cells, with a table of linear constraints (one constraint per row): first the col sums, then the
+        /// row sums, then the #constraints. Exogenized cells (#exo, optionally with a factor) are passed on as a list of
+        /// OptimizeExo, and handled inside the generic OptimizeGRAS(). Apart from building the row/col sums and finding a cell
         /// by (row, col), nothing here assumes 2 dimensions.
         /// </summary>
         private static double[] OptimizeGRAS(OptimizeCells cells, double[] rowSums, double[] colSums, List<string> rowNames, List<string> colNames, IVariable constraints3, IVariable weights3, IVariable exo3, string period, OptimizerOptions o)
@@ -782,35 +807,37 @@ namespace Gekko
                 }
             }
 
-            HashSet<int> exos = new HashSet<int>(); //cell numbers
+            List<OptimizeExo> exo = new List<OptimizeExo>();
             if (exo3 != null)
             {
                 foreach (IVariable temp1 in O.ConvertToList(exo3))
                 {
-                    //('a', 'b')
+                    //('a', 'b') or ('a', 'b', 0.5)
                     List<IVariable> temp2 = O.ConvertToList(temp1);
                     if (temp2.Count < 2 || temp2.Count > 3) new Error("Expected 2 or 3 elements regarding exo variables");
-                    if (temp2.Count == 3) new Error("#exo with factor only implemented for 'ras' at the moment");
-                    int k = FindCell(cells, rowNames, colNames, temp2, "Constraint");
-                    if (k >= 0) exos.Add(k); //a non-existing cell is 0 and stays 0 anyway
+                    double factor = 1d; //default: the whole cell is fixed
+                    if (temp2.Count == 3) factor = O.ConvertToVal(temp2[2]);
+                    int k = FindCell(cells, rowNames, colNames, temp2, "#exo");
+                    if (k >= 0) exo.Add(new OptimizeExo(k, factor)); //a non-existing cell is 0 and stays 0 anyway
                 }
             }
-            ExoRemoveFromConstraints(constraints, x, exos);
+            int nExo = exo.Count(e => e.factor > 0d);
+            int nExoPartial = exo.Count(e => e.factor > 0d && e.factor < 1d);
 
             DateTime t3 = DateTime.Now;
             int iterations; double error; double error2; int worst; EGrasStatus status;
-            double[] xResult = OptimizeGRAS(x, constraints, o.rasGrasMinIterations - 1, o.rasGrasMaxIterations - 1, o.toleranceAbsolute, o.constraintsUsePreciseEntropyMeasure, out iterations, out error, out error2, out worst, out status);
+            double[] xResult = OptimizeGRAS(x, constraints, exo, o.rasGrasMinIterations - 1, o.rasGrasMaxIterations - 1, o.toleranceAbsolute, o.constraintsUsePreciseEntropyMeasure, out iterations, out error, out error2, out worst, out status);
             string sExtra = null;
             if (nExtraConstraints > 0) sExtra += " with " + nExtraConstraints + " constraint" + G.S(nExtraConstraints);
             if (nExtraConstraints > 0 && o.constraintsUsePreciseEntropyMeasure)
             {
                 sExtra += " (precise entropy measure)";
             }
-            if (exos.Count > 0) sExtra += (sExtra == null ? " with " : " and ") + exos.Count + " exogenization" + G.S(exos.Count);
+            if (nExo > 0) sExtra += (sExtra == null ? " with " : " and ") + nExo + " exogenization" + G.S(nExo) + (nExoPartial > 0 ? " (" + nExoPartial + " partial)" : "");
             if (status == EGrasStatus.Infeasible)
             {
                 OptimizeConstraint bad = constraints[worst];
-                new Error("Optimization " + period + " (" + o.type + ") failed on " + ni + "x" + nj + " cells" + sExtra + ": " + bad.name + " cannot reach its target " + bad.target.ToString("G8") + (exos.Count > 0 ? " (after subtracting #exo cells)" : "") + ", because it has no terms (coefficient * cell) with the same sign as the target, and GRAS never changes the sign of a cell. Its sum is " + GRASSum(xResult, bad).ToString("G8") + ".");
+                new Error("Optimization " + period + " (" + o.type + ") failed on " + ni + "x" + nj + " cells" + sExtra + ": " + bad.name + " cannot reach its target " + bad.target.ToString("G8") + ", because " + (nExo > 0 ? "after subtracting the fixed (#exo) parts, " : "") + "it has no terms (coefficient * cell) with the same sign as what is left of the target, and GRAS never changes the sign of a cell. Its sum is " + GRASSum(xResult, bad).ToString("G8") + ".");
             }
             if (status == EGrasStatus.Diverged)
             {
@@ -859,26 +886,6 @@ namespace Gekko
             return -1;
         }
 
-        /// <summary>
-        /// Removes the exogenous cells from the constraints, subtracting coefficient * value from the targets.
-        /// After that, the GRAS steps never touch the exogenous cells.
-        /// </summary>
-        private static void ExoRemoveFromConstraints(List<OptimizeConstraint> constraints, double[] x, HashSet<int> exos)
-        {
-            if (exos.Count == 0) return;
-            foreach (OptimizeConstraint constraint in constraints)
-            {
-                for (int n = constraint.cells.Count - 1; n >= 0; n--)
-                {
-                    int k = constraint.cells[n];
-                    if (!exos.Contains(k)) continue;
-                    constraint.target -= constraint.coefficients[n] * x[k];
-                    constraint.cells.RemoveAt(n);
-                    constraint.coefficients.RemoveAt(n);
-                }
-            }
-        }
-
         static double[,] OptimizeRAS(double[,] a, double[] r, double[] c, double[] boundsLower, double[] boundsUpper, double[] boundsFactor, int iterMin, int iterMax, double tol, out int iterations, out double max)
         {
             iterations = -1; //signals failure
@@ -917,24 +924,73 @@ namespace Gekko
         /// For row and col sums this is standard GRAS. With coefficients of different sizes (in #constraints), it is the
         /// KRAS-like simplification (meets the constraints, but is not exactly minimum entropy), unless precise = true:
         /// then such constraints get the exact minimum entropy step, see GRASPreciseStep().
+        /// exo (may be null): exogenized cells. For each, the part factor * x0 is held fixed, and only the rest is balanced.
+        /// The constraints given are not changed: the fixed parts are subtracted from the targets in a working copy.
+        /// error2 and worst refer to the final cells (fixed parts included) and the constraints as given.
         /// </summary>
-        static double[] OptimizeGRAS(double[] x0, List<OptimizeConstraint> constraints, int iterMin, int iterMax, double tol, bool precise, out int iterations, out double error, out double error2, out int worst, out EGrasStatus status)
+        static double[] OptimizeGRAS(double[] x0, List<OptimizeConstraint> constraints, List<OptimizeExo> exo, int iterMin, int iterMax, double tol, bool precise, out int iterations, out double error, out double error2, out int worst, out EGrasStatus status)
         {
             //
-            // This is the 'real' generic GRAS algorithm. Note: any exogenous cells have already been removed.
+            // This is the 'real' generic GRAS algorithm.
             //
             iterations = -1; //signals failure
             worst = -1;
             status = EGrasStatus.Ok;
             double[] x = (double[])x0.Clone();
 
+            //Exogenized cells: fixedPart[k] = factor * x0[k] is held fixed, and x[k] = x0[k] - fixedPart[k] is balanced.
+            //A fully exogenized cell (factor = 1) has nothing left to balance, so it is left out of the working constraints.
+            double[] fixedPart = null; //stays null if nothing is exogenized
+            HashSet<int> fullyExo = new HashSet<int>();
+            if (exo != null && exo.Count > 0)
+            {
+                fixedPart = new double[x.Length];
+                Dictionary<int, double> factors = new Dictionary<int, double>(); //to catch a cell that is exogenized twice
+                foreach (OptimizeExo e in exo)
+                {
+                    if (G.IsNumericalError(e.factor) || e.factor < 0d || e.factor > 1d) new Error("#exo factor must be between 0 and 1, got " + e.factor);
+                    double existing;
+                    if (factors.TryGetValue(e.cell, out existing))
+                    {
+                        if (existing != e.factor) new Error("The same cell is exogenized twice in #exo, with different factors (" + existing + " and " + e.factor + ")");
+                        continue;
+                    }
+                    factors.Add(e.cell, e.factor);
+                    if (e.factor == 0d) continue; //no exogenization
+                    fixedPart[e.cell] = e.factor * x0[e.cell];
+                    x[e.cell] = x0[e.cell] - fixedPart[e.cell]; //the free part (0 if factor = 1)
+                    if (e.factor == 1d) fullyExo.Add(e.cell);
+                }
+            }
+
+            List<OptimizeConstraint> work = constraints; //working constraints, with the fixed parts subtracted from the targets
+            if (fixedPart != null)
+            {
+                work = new List<OptimizeConstraint>();
+                foreach (OptimizeConstraint constraint in constraints)
+                {
+                    OptimizeConstraint w = new OptimizeConstraint();
+                    w.name = constraint.name;
+                    w.target = constraint.target;
+                    for (int n = 0; n < constraint.cells.Count; n++)
+                    {
+                        int k = constraint.cells[n];
+                        w.target -= constraint.coefficients[n] * fixedPart[k]; //fixedPart is 0 for cells that are not exogenized
+                        if (fullyExo.Contains(k)) continue;
+                        w.cells.Add(k);
+                        w.coefficients.Add(constraint.coefficients[n]);
+                    }
+                    work.Add(w);
+                }
+            }
+
             error = double.NaN;
             for (int iter = 0; iter < iterMax; iter++)
             {
                 error = 0d;
-                for (int c = 0; c < constraints.Count; c++)
+                for (int c = 0; c < work.Count; c++)
                 {
-                    double gap = GRASScaleConstraint(x, constraints[c], tol, precise, out status);
+                    double gap = GRASScaleConstraint(x, work[c], tol, precise, out status);
                     if (status != EGrasStatus.Ok)
                     {
                         worst = c;
@@ -948,6 +1004,11 @@ namespace Gekko
                     iterations = iter + 1;
                     break;
                 }
+            }
+
+            if (fixedPart != null)
+            {
+                for (int k = 0; k < x.Length; k++) x[k] += fixedPart[k]; //add the fixed parts back
             }
 
             error2 = 0d;
