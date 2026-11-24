@@ -26160,36 +26160,41 @@ print(df2)
              
             */
 
-            double deltaHere = 0.001d;  //!! adjust this if convergence criteria change!!
-            int year = 2020;            
-            List<string> rows = new List<string>() { "a", "b", "c" };
-            List<string> cols = new List<string>() { "a", "b", "c", "d" };
-            I("reset;");
-            I("time " + year + " " + year + ";");
-            I("io = series(2);");
-            I("#rownames = " + Stringlist.GetListWithCommas(rows) + ";");
-            I("#colnames = " + Stringlist.GetListWithCommas(cols) + ";");
-            I("io[a,a] = 7;"); I("io[a,b] = 3;"); I("io[a,c] = 5;"); I("io[a,d] = -3;");
-            I("io[b,a] = 2;"); I("io[b,b] = 9;"); I("io[b,c] = 8;"); I("io[b,d] = 0;");
-            I("io[c,a] = -2;"); I("io[c,b] = 0;"); I("io[c,c] = 2;"); I("io[c,d] = 0;");
-            I("rowsum = series(1);");
-            I("rowsum[a]= 15;"); I("rowsum[b]= 26;"); I("rowsum[c]= -1;");
-            I("colsum = series(1);");
-            I("colsum[a]= 9;"); I("colsum[b]= 16;"); I("colsum[c]= 17;"); I("colsum[d]= -2;");
-            I("io2 = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras'));");
-            I("prt <n> io2;");
-            Assert.AreEqual(8.424d, (O.GetIVariableFromString("io2[a,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
-            Assert.AreEqual(3.375d, (O.GetIVariableFromString("io2[a,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
-            Assert.AreEqual(5.2d, (O.GetIVariableFromString("io2[a,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
-            Assert.AreEqual(-2d, (O.GetIVariableFromString("io2[a,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
-            Assert.AreEqual(3.001d, (O.GetIVariableFromString("io2[b,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
-            Assert.AreEqual(12.625d, (O.GetIVariableFromString("io2[b,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
-            Assert.AreEqual(10.374d, (O.GetIVariableFromString("io2[b,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
-            Assert.AreEqual(0d, (O.GetIVariableFromString("io2[b,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
-            Assert.AreEqual(-2.425d, (O.GetIVariableFromString("io2[c,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
-            Assert.AreEqual(0.0d, (O.GetIVariableFromString("io2[c,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
-            Assert.AreEqual(1.425d, (O.GetIVariableFromString("io2[c,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
-            Assert.AreEqual(0d, (O.GetIVariableFromString("io2[c,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+            for (int sign = 0; sign < 2; sign++)
+            {
+                double deltaHere = 0.001d;  //!! adjust this if convergence criteria change!!
+                int year = 2020;
+                List<string> rows = new List<string>() { "a", "b", "c" };
+                List<string> cols = new List<string>() { "a", "b", "c", "d" };
+                I("reset;");
+                I("time " + year + " " + year + ";");
+                I("io = series(2);");
+                I("#rownames = " + Stringlist.GetListWithCommas(rows) + ";");
+                I("#colnames = " + Stringlist.GetListWithCommas(cols) + ";");
+                I("io[a,a] = 7;"); I("io[a,b] = 3;"); I("io[a,c] = 5;"); I("io[a,d] = -3;");
+                I("io[b,a] = 2;"); I("io[b,b] = 9;"); I("io[b,c] = 8;"); I("io[b,d] = 0;");
+                I("io[c,a] = -2;"); I("io[c,b] = 0;"); I("io[c,c] = 2;"); I("io[c,d] = 0;");
+                I("rowsum = series(1);");
+                I("rowsum[a]= 15;"); I("rowsum[b]= 26;"); I("rowsum[c]= -1;");
+                I("colsum = series(1);");
+                I("colsum[a]= 9;"); I("colsum[b]= 16;"); I("colsum[c]= 17;"); I("colsum[d]= -2;");
+                if (sign == 1) Helper_Negate("io", "rowsum", "colsum");                
+                I("io2 = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras'));");
+                if (sign == 1) Helper_Negate("io2");
+                I("prt <n> io2;");
+                Assert.AreEqual(8.424d, (O.GetIVariableFromString("io2[a,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+                Assert.AreEqual(3.375d, (O.GetIVariableFromString("io2[a,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+                Assert.AreEqual(5.2d, (O.GetIVariableFromString("io2[a,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+                Assert.AreEqual(-2d, (O.GetIVariableFromString("io2[a,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+                Assert.AreEqual(3.001d, (O.GetIVariableFromString("io2[b,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+                Assert.AreEqual(12.625d, (O.GetIVariableFromString("io2[b,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+                Assert.AreEqual(10.374d, (O.GetIVariableFromString("io2[b,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+                Assert.AreEqual(0d, (O.GetIVariableFromString("io2[b,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+                Assert.AreEqual(-2.425d, (O.GetIVariableFromString("io2[c,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+                Assert.AreEqual(0.0d, (O.GetIVariableFromString("io2[c,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+                Assert.AreEqual(1.425d, (O.GetIVariableFromString("io2[c,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+                Assert.AreEqual(0d, (O.GetIVariableFromString("io2[c,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+            }
         }
 
         [TestMethod]
@@ -26375,16 +26380,6 @@ print(df2)
             for (int sign = 0; sign < 2; sign++)
             {
                 for (int ii = 0; ii < 3; ii++) //different matrices
-
-
-
-
-
-
-
-
-
-
                 {
                     double deltaHere = 0.0001d;  //!! adjust this if convergence criteria change!!
                     int year = 2020;
@@ -26397,43 +26392,6 @@ print(df2)
                     I("#rownames = " + Stringlist.GetListWithCommas(rows) + ";");
                     I("#colnames = " + Stringlist.GetListWithCommas(cols) + ";");
                     if (ii == 0)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
                     {
                         //All cells positive
                         I("io[a,a] = 10;"); I("io[a,b] = 20;"); I("io[a,c] = 30;"); I("io[a,d] = 7;");
@@ -26445,73 +26403,6 @@ print(df2)
                         I("colsum[a]= 160;"); I("colsum[b]= 170;"); I("colsum[c]= 140;"); I("colsum[d]= 51;");
                     }
                     else if (ii == 1)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
                     {
                         //Just 1 cell negative
                         I("io[a,a] = -1;"); I("io[a,b] = 2;"); I("io[a,c] = 3;"); I("io[a,d] = 1;");
@@ -26524,7 +26415,6 @@ print(df2)
                         //
                         // Gauss: x = {-1 2 3 1, 4 5 6 1, 7 8 9 1}; u = { 9, 15, 26}; v = { 10, 16, 20, 4};
                         //
-
                     }
                     else if (ii == 2)
                     {
@@ -26538,47 +26428,11 @@ print(df2)
                         I("colsum[a]= -6;"); I("colsum[b]= 0;"); I("colsum[c]= -2;"); I("colsum[d]= 6;");
                         //
                         // Gauss: x = {-1 2 0 5, -3 -5 6 0, -2 3 -5 4}; u = { 3, -5, 0}; v = { -6, 0, -2, 6};
-
-
-
-
                     }
 
                     if (sign == 1)
                     {
                         Helper_Negate("io", "rowsum", "colsum");
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
                     }
 
                     if (ii == 0)
@@ -26592,7 +26446,7 @@ print(df2)
                         else
                         {
                             I("#constraints1 = (  (  ('a','a',-1), ('a','b',1), 0  ),  (  ('b','d',2) ,('c','d',2), " + (-2 * sum) + "  )  );");  //[a,a]==[a,b] and [b,d]+[c,d]=-50.
-                            I("#constraints2 = (  (  ('a','a'), 10  ),  );");
+                            I("#constraints2 = (  (  ('a','a'), -10  ),  );");
                         }
                         I("#exo = (  ('a','a'),  );");
 

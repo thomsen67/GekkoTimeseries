@@ -525,7 +525,7 @@ namespace Gekko
             {
                 //GRAS is handled by OptimizeGRAS() above
                 if (nExtraConstraints > 0) new Error("You cannot use constraints with RAS (but #exo is possible)");
-                if (nWeights > 0) new Error("You cannot use weights with RAS (but #exo is possible)");
+                if (nWeights > 0) new Error("You cannot use weights with RAS (but #exo is possible)");                
                 DateTime t3 = DateTime.Now;
                 int iterations; double error;
                 xResult = OptimizeRAS(a, rowSums, colSums, boundsLower, boundsUpper, boundsFactor, o.rasGrasMinIterations - 1, o.rasGrasMaxIterations - 1, o.toleranceAbsolute, out iterations, out error);
@@ -1274,9 +1274,10 @@ namespace Gekko
                 double sum = 0;
                 for (int i = 0; i < ni; i++) sum += x[i, j];
 
-                if (sum > 0)
+                if (sum != 0d) //Avoid division by zero if all cells in col are fixed/zero. Note: sum may be < 0 if all cells are <= 0
                 {
                     double factor = c2[j] / sum;
+                    //if (factor < 0d) new Error("RAS: col #" + (j + 1) + " has target " + c2[j].ToString("G8") + " (after subtracting any #exo cells), but its cells sum to " + sum.ToString("G8") + ", with the opposite sign. RAS cannot change the sign of cells.");
                     for (int i = 0; i < ni; i++) x[i, j] *= factor;
                 }
             }
@@ -1290,9 +1291,10 @@ namespace Gekko
                 double sum = 0;
                 for (int j = 0; j < nj; j++) sum += x[i, j];
 
-                if (sum > 0) // Avoid division by zero if all cells in row are fixed/zero
+                if (sum != 0d) //Avoid division by zero if all cells in row are fixed/zero. Note: sum may be < 0 if all cells are <= 0
                 {
                     double factor = r2[i] / sum;
+                    //if (factor < 0d) new Error("RAS: row #" + (i + 1) + " has target " + r2[i].ToString("G8") + " (after subtracting any #exo cells), but its cells sum to " + sum.ToString("G8") + ", with the opposite sign. RAS cannot change the sign of cells.");
                     for (int j = 0; j < nj; j++) x[i, j] *= factor;
                 }
             }
