@@ -26254,6 +26254,24 @@ print(df2)
 
         }
 
+        /// <summary>
+        /// Beware: side effects!
+        /// </summary>
+        /// <param name="strings"></param>
+        public static void Helper_Negate(params string[] strings)
+        {
+            foreach (string s in strings)
+            {
+                Series x = O.GetIVariableFromString(s, ECreatePossibilities.NoneReportError) as Series;
+                foreach (IVariable y in x.dimensionsStorage.storage.Values)
+                {
+                    Series ts = y as Series;
+                    double[] array = ts.GetDataSequenceUnsafePointerAlterBEWARE();
+                    for (int i = 0; i < array.Length; i++) array[i] = -array[i];
+                }
+            }
+        }
+
         [TestMethod]
         public void _Test_Balance1()
         {
@@ -26354,216 +26372,403 @@ print(df2)
             //  retp(X) ;
             //endp ;
 
-            for (int ii = 0; ii < 3; ii++) //different matrices
+            for (int sign = 0; sign < 2; sign++)
             {
-                double deltaHere = 0.0001d;  //!! adjust this if convergence criteria change!!
-                int year = 2020;
-                double sum = 60d;
-                List<string> rows = new List<string>() { "a", "b", "c" };
-                List<string> cols = new List<string>() { "a", "b", "c", "d" };
-                I("reset;");
-                I("time " + year + " " + year + ";");
-                I("io = series(2);");
-                I("#rownames = " + Stringlist.GetListWithCommas(rows) + ";");
-                I("#colnames = " + Stringlist.GetListWithCommas(cols) + ";");
-                if (ii == 0)
+                for (int ii = 0; ii < 3; ii++) //different matrices
+
+
+
+
+
+
+
+
+
+
                 {
-                    //All cells positive
-                    I("io[a,a] = 10;"); I("io[a,b] = 20;"); I("io[a,c] = 30;"); I("io[a,d] = 7;");
-                    I("io[b,a] = 50;"); I("io[b,b] = 60;"); I("io[b,c] = 70;"); I("io[b,d] = 17;");
-                    I("io[c,a] = 90;"); I("io[c,b] = 80;"); I("io[c,c] = 70;"); I("io[c,d] = 27;");
-                    I("rowsum = series(1);");
-                    I("rowsum[a]= 87;"); I("rowsum[b]= 147;"); I("rowsum[c]= 287;");
-                    I("colsum = series(1);");
-                    I("colsum[a]= 160;"); I("colsum[b]= 170;"); I("colsum[c]= 140;"); I("colsum[d]= 51;");
-                }
-                else if (ii == 1)
-                {
-                    //Just 1 cell negative
-                    I("io[a,a] = -1;"); I("io[a,b] = 2;"); I("io[a,c] = 3;"); I("io[a,d] = 1;");
-                    I("io[b,a] = 4;"); I("io[b,b] = 5;"); I("io[b,c] = 6;"); I("io[b,d] = 1;");
-                    I("io[c,a] = 7;"); I("io[c,b] = 8;"); I("io[c,c] = 9;"); I("io[c,d] = 1;");
-                    I("rowsum = series(1);");
-                    I("rowsum[a]= 9;"); I("rowsum[b]= 15;"); I("rowsum[c]= 26;");
-                    I("colsum = series(1);");
-                    I("colsum[a]= 10;"); I("colsum[b]= 16;"); I("colsum[c]= 20;"); I("colsum[d]= 4;");
-                    //
-                    // Gauss: x = {-1 2 3 1, 4 5 6 1, 7 8 9 1}; u = { 9, 15, 26}; v = { 10, 16, 20, 4};
-                    //
-                }
-                else if (ii == 2)
-                {
-                    //Very sick cells                   
-                    I("io[a,a] = -1;"); I("io[a,b] = 2;"); I("io[a,c] = 0;"); I("io[a,d] = 5;");
-                    I("io[b,a] = -3;"); I("io[b,b] = -5;"); I("io[b,c] = 6;"); I("io[b,d] = 0;");
-                    I("io[c,a] = -2;"); I("io[c,b] = 3;"); I("io[c,c] = -5;"); I("io[c,d] = 4;");
-                    I("rowsum = series(1);");
-                    I("rowsum[a]= 3;"); I("rowsum[b]= -5;"); I("rowsum[c]= 0;");
-                    I("colsum = series(1);");
-                    I("colsum[a]= -6;"); I("colsum[b]= 0;"); I("colsum[c]= -2;"); I("colsum[d]= 6;");
-                    //
-                    // Gauss: x = {-1 2 0 5, -3 -5 6 0, -2 3 -5 4}; u = { 3, -5, 0}; v = { -6, 0, -2, 6};
-                }
-
-                if (ii == 0)
-                {
-                    I("prt <n> io;");
-                    I("#constraints1 = (  (  ('a','a',-1), ('a','b',1), 0  ),  (  ('b','d',2) ,('c','d',2), " + (2 * sum) + "  )  );");  //[a,a]==[a,b] and [b,d]+[c,d]=50.
-                    I("#constraints2 = (  (  ('a','a'), 10  ),  );");
-                    I("#exo = (  ('a','a'),  );");
-
-                    I("io0a_ras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'ras'));");
-                    I("prt <n> io0a_ras;");
-
-                    if (true)
-                    {
-                        //Only testing special cases
-                        I("#exow0 = (  ('a','a', 0.00),  );"); //0% fixed, same as no #exo
-                        I("io0a_rasw0 = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exow0, %type = 'ras'));");
-                        I("prt <n> io0a_rasw0;");
-                        // ---
-                        I("#exow1 = (  ('a','a', 1.00),  );"); //100% fixed, same as #exo
-                        I("io0a_rasw1 = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exow1, %type = 'ras'));");
-                        I("prt <n> io0a_rasw1;");
-                    }
-
-                    I("io0a_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'entropy'));");
-                    I("prt <n> io0a_entropy;");
-
-                    I("io0a_entropy2003 = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'entropy2003'));");
-                    I("prt <n> io0a_entropy2003;");
-
-                    I("io0a_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras'));");
-                    I("prt <n> io0a_gras;");
-
-                    I("io0a_sqdif = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'sqdif'));");
-                    I("prt <n> io0a_sqdif;");
-
-                    I("io0a_sqrel = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'sqrel'));");
-                    I("prt <n> io0a_sqrel;");
-
-                    I("io0a_distdif = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'distdif'));");
-                    I("prt <n> io0a_distdif;");
-
-                    I("io0a_distrel = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'distrel'));");
-                    I("prt <n> io0a_distrel;");
-
-                    // -----
-
-                    I("io0b_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints1, %type = 'entropy'));");
-                    I("prt <n> io0b_entropy;");
-
-                    // -----
-
-                    I("io0c_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exo, %type = 'entropy'));"); //#exo does not work?                                
-                    I("prt <n> io0c_entropy;");
-
-                    I("io0c_ras = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exo, %type = 'ras'));");
-                    I("prt <n> io0c_ras;");
-
-                    I("io0c_gras = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exo, %type = 'gras'));");
-                    I("prt <n> io0c_ras;");
-
-                    // -----
-
-                    I("io0d_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints2, %type = 'entropy'));");
-                    I("prt <n> io0d_entropy;");
-                }
-
-                if (ii == 1)
-                {
-                    I("io1a_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras', %tol = 0.0000000000001));");
-                    I("prt <n> io1a_gras;");
-                }
-
-                if (ii == 2)
-                {
-                    I("#exo2 = (  ('c','b'), ('b','a')  );");
-
-                    I("io2a_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras', %tol = 0.0000000000001));");
-                    I("prt <n> io2a_gras;");
-
-                    I("io2a_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'entropy', %tol = 0.0001));");
-                    I("prt <n> io2a_entropy;"); //This one is BAD, does not converge with status 7...
-
-                    I("io2b_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras', #exo = #exo2, %tol = 0.0000000000001));");
-                    I("prt <n> io2b_gras;");
-
-                }
-
-                foreach (GekkoTime t in new GekkoTimeIterator(new GekkoTime(EFreq.A, year, 1), new GekkoTime(EFreq.A, year, 1)))
-                {
+                    double deltaHere = 0.0001d;  //!! adjust this if convergence criteria change!!
+                    int year = 2020;
+                    double sum = 60d;
+                    List<string> rows = new List<string>() { "a", "b", "c" };
+                    List<string> cols = new List<string>() { "a", "b", "c", "d" };
+                    I("reset;");
+                    I("time " + year + " " + year + ";");
+                    I("io = series(2);");
+                    I("#rownames = " + Stringlist.GetListWithCommas(rows) + ";");
+                    I("#colnames = " + Stringlist.GetListWithCommas(cols) + ";");
                     if (ii == 0)
-                    {
-                        Helper_CompareCells("io0a_ras", "io0a_entropy", deltaHere, rows, cols, t);
-                        Helper_CompareCells("io0a_ras", "io0a_rasw0", deltaHere, rows, cols, t);
-                        Helper_CompareCells("io0c_ras", "io0a_rasw1", deltaHere, rows, cols, t);
-                        Helper_CompareCells("io0a_ras", "io0a_gras", deltaHere, rows, cols, t);
-                        Helper_CompareCells("io0d_entropy", "io0c_ras", deltaHere, rows, cols, t);
-                        Helper_CompareCells("io0d_entropy", "io0c_gras", 5d * deltaHere, rows, cols, t); //has to augment
-                        //Test the 2 restrictions
-                        Assert.AreEqual((O.GetIVariableFromString("io0b_entropy[a,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t),
-                                        (O.GetIVariableFromString("io0b_entropy[a,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere);
-                        Assert.AreEqual((O.GetIVariableFromString("io0b_entropy[b,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t) +
-                                        (O.GetIVariableFromString("io0b_entropy[c,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), sum, deltaHere);
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                    {
+                        //All cells positive
+                        I("io[a,a] = 10;"); I("io[a,b] = 20;"); I("io[a,c] = 30;"); I("io[a,d] = 7;");
+                        I("io[b,a] = 50;"); I("io[b,b] = 60;"); I("io[b,c] = 70;"); I("io[b,d] = 17;");
+                        I("io[c,a] = 90;"); I("io[c,b] = 80;"); I("io[c,c] = 70;"); I("io[c,d] = 27;");
+                        I("rowsum = series(1);");
+                        I("rowsum[a]= 87;"); I("rowsum[b]= 147;"); I("rowsum[c]= 287;");
+                        I("colsum = series(1);");
+                        I("colsum[a]= 160;"); I("colsum[b]= 170;"); I("colsum[c]= 140;"); I("colsum[d]= 51;");
                     }
                     else if (ii == 1)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
                     {
-                        //See Gauss program above
-                        double deltaHere2 = 0.0000001d;
-                        Assert.AreEqual(-0.65964417, (O.GetIVariableFromString("io1a_gras[a,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(3.1093591, (O.GetIVariableFromString("io1a_gras[a,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(4.7803250, (O.GetIVariableFromString("io1a_gras[a,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(1.7699601, (O.GetIVariableFromString("io1a_gras[a,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(3.6140556, (O.GetIVariableFromString("io1a_gras[b,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(4.6329270, (O.GetIVariableFromString("io1a_gras[b,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(5.6981252, (O.GetIVariableFromString("io1a_gras[b,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(1.0548921, (O.GetIVariableFromString("io1a_gras[b,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(7.0455885, (O.GetIVariableFromString("io1a_gras[c,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(8.2577139, (O.GetIVariableFromString("io1a_gras[c,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(9.5215498, (O.GetIVariableFromString("io1a_gras[c,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(1.1751477, (O.GetIVariableFromString("io1a_gras[c,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                        //Just 1 cell negative
+                        I("io[a,a] = -1;"); I("io[a,b] = 2;"); I("io[a,c] = 3;"); I("io[a,d] = 1;");
+                        I("io[b,a] = 4;"); I("io[b,b] = 5;"); I("io[b,c] = 6;"); I("io[b,d] = 1;");
+                        I("io[c,a] = 7;"); I("io[c,b] = 8;"); I("io[c,c] = 9;"); I("io[c,d] = 1;");
+                        I("rowsum = series(1);");
+                        I("rowsum[a]= 9;"); I("rowsum[b]= 15;"); I("rowsum[c]= 26;");
+                        I("colsum = series(1);");
+                        I("colsum[a]= 10;"); I("colsum[b]= 16;"); I("colsum[c]= 20;"); I("colsum[d]= 4;");
+                        //
+                        // Gauss: x = {-1 2 3 1, 4 5 6 1, 7 8 9 1}; u = { 9, 15, 26}; v = { 10, 16, 20, 4};
+                        //
+
                     }
-                    else
+                    else if (ii == 2)
                     {
-                        //See Gauss program above
-                        double deltaHere2 = 0.0000001d;
-                        Assert.AreEqual(-1.2294873, (O.GetIVariableFromString("io2a_gras[a,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(1.6048915, (O.GetIVariableFromString("io2a_gras[a,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(0d, (O.GetIVariableFromString("io2a_gras[a,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(2.6245958, (O.GetIVariableFromString("io2a_gras[a,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(-3.2409029, (O.GetIVariableFromString("io2a_gras[b,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(-5.4748857, (O.GetIVariableFromString("io2a_gras[b,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(3.7157886, (O.GetIVariableFromString("io2a_gras[b,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(0d, (O.GetIVariableFromString("io2a_gras[b,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(-1.5296098, (O.GetIVariableFromString("io2a_gras[c,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(3.8699942, (O.GetIVariableFromString("io2a_gras[c,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(-5.7157886, (O.GetIVariableFromString("io2a_gras[c,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(3.3754042, (O.GetIVariableFromString("io2a_gras[c,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                        //Very sick cells                   
+                        I("io[a,a] = -1;"); I("io[a,b] = 2;"); I("io[a,c] = 0;"); I("io[a,d] = 5;");
+                        I("io[b,a] = -3;"); I("io[b,b] = -5;"); I("io[b,c] = 6;"); I("io[b,d] = 0;");
+                        I("io[c,a] = -2;"); I("io[c,b] = 3;"); I("io[c,c] = -5;"); I("io[c,d] = 4;");
+                        I("rowsum = series(1);");
+                        I("rowsum[a]= 3;"); I("rowsum[b]= -5;"); I("rowsum[c]= 0;");
+                        I("colsum = series(1);");
+                        I("colsum[a]= -6;"); I("colsum[b]= 0;"); I("colsum[c]= -2;"); I("colsum[d]= 6;");
+                        //
+                        // Gauss: x = {-1 2 0 5, -3 -5 6 0, -2 3 -5 4}; u = { 3, -5, 0}; v = { -6, 0, -2, 6};
 
-                        //See Gauss program above, and add for io[c,b] and io[b,a]
-                        //In the Gauss program, the cells are removed by setting them = 0, and the values removed from totals.
-                        //In the Gekko program, this is easier.
-                        deltaHere2 = 0.0000001d;
-                        Assert.AreEqual(-1.4519130, (O.GetIVariableFromString("io2b_gras[a,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(2.0524897, (O.GetIVariableFromString("io2b_gras[a,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(0d, (O.GetIVariableFromString("io2b_gras[a,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(2.3994233, (O.GetIVariableFromString("io2b_gras[a,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(-3d, (O.GetIVariableFromString("io2b_gras[b,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(-5.0524897, (O.GetIVariableFromString("io2b_gras[b,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(3.0524897, (O.GetIVariableFromString("io2b_gras[b,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(0d, (O.GetIVariableFromString("io2b_gras[b,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(-1.5480870, (O.GetIVariableFromString("io2b_gras[c,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(3d, (O.GetIVariableFromString("io2b_gras[c,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(-5.0524897, (O.GetIVariableFromString("io2b_gras[c,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
-                        Assert.AreEqual(3.6005767, (O.GetIVariableFromString("io2b_gras[c,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
 
-                        //Helper_CompareCells("io2a_entropy", "io2a_gras", deltaHere, rows, cols, t);
+
+
+                    }
+
+                    if (sign == 1)
+                    {
+                        Helper_Negate("io", "rowsum", "colsum");
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                    }
+
+                    if (ii == 0)
+                    {
+                        I("prt <n> io;");
+                        if (sign == 0)
+                        {
+                            I("#constraints1 = (  (  ('a','a',-1), ('a','b',1), 0  ),  (  ('b','d',2) ,('c','d',2), " + (2 * sum) + "  )  );");  //[a,a]==[a,b] and [b,d]+[c,d]=50.
+                            I("#constraints2 = (  (  ('a','a'), 10  ),  );");
+                        }
+                        else
+                        {
+                            I("#constraints1 = (  (  ('a','a',-1), ('a','b',1), 0  ),  (  ('b','d',2) ,('c','d',2), " + (-2 * sum) + "  )  );");  //[a,a]==[a,b] and [b,d]+[c,d]=-50.
+                            I("#constraints2 = (  (  ('a','a'), 10  ),  );");
+                        }
+                        I("#exo = (  ('a','a'),  );");
+
+                        I("io0a_ras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'ras'));");
+                        if (sign == 1) Helper_Negate("io0a_ras");
+                        I("prt <n> io0a_ras;");
+
+                        if (true)
+                        {
+                            //Only testing special cases
+                            I("#exow0 = (  ('a','a', 0.00),  );"); //0% fixed, same as no #exo
+                            I("io0a_rasw0 = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exow0, %type = 'ras'));");
+                            if (sign == 1) Helper_Negate("io0a_rasw0");
+                            I("prt <n> io0a_rasw0;");
+                            // ---
+                            I("#exow1 = (  ('a','a', 1.00),  );"); //100% fixed, same as #exo
+                            I("io0a_rasw1 = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exow1, %type = 'ras'));");
+                            if (sign == 1) Helper_Negate("io0a_rasw1");
+                            I("prt <n> io0a_rasw1;");
+                        }
+
+                        I("io0a_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'entropy'));");
+                        if (sign == 1) Helper_Negate("io0a_entropy");
+                        I("prt <n> io0a_entropy;");
+
+                        I("io0a_entropy2003 = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'entropy2003'));");
+                        if (sign == 1) Helper_Negate("io0a_entropy2003");
+                        I("prt <n> io0a_entropy2003;");
+
+                        I("io0a_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras'));");
+                        if (sign == 1) Helper_Negate("io0a_gras");
+                        I("prt <n> io0a_gras;");
+
+                        I("io0a_sqdif = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'sqdif'));");
+                        if (sign == 1) Helper_Negate("io0a_sqdif");
+                        I("prt <n> io0a_sqdif;");
+
+                        I("io0a_sqrel = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'sqrel'));");
+                        if (sign == 1) Helper_Negate("io0a_sqrel");
+                        I("prt <n> io0a_sqrel;");
+
+                        I("io0a_distdif = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'distdif'));");
+                        if (sign == 1) Helper_Negate("io0a_distdif");
+                        I("prt <n> io0a_distdif;");
+
+                        I("io0a_distrel = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'distrel'));");
+                        if (sign == 1) Helper_Negate("io0a_distrel");
+                        I("prt <n> io0a_distrel;");
+
+                        // -----
+
+                        I("io0b_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints1, %type = 'entropy'));");
+                        if (sign == 1) Helper_Negate("io0b_entropy");
+                        I("prt <n> io0b_entropy;");
+
+                        // -----
+
+                        I("io0c_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exo, %type = 'entropy'));"); //#exo does not work?                                
+                        if (sign == 1) Helper_Negate("io0c_entropy");
+                        I("prt <n> io0c_entropy;");
+
+                        I("io0c_ras = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exo, %type = 'ras'));");
+                        if (sign == 1) Helper_Negate("io0c_ras");
+                        I("prt <n> io0c_ras;");
+
+                        I("io0c_gras = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exo, %type = 'gras'));");
+                        if (sign == 1) Helper_Negate("io0c_gras");
+                        I("prt <n> io0c_gras;");
+
+                        // -----
+
+                        I("io0d_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints2, %type = 'entropy'));");
+                        if (sign == 1) Helper_Negate("io0d_entropy");
+                        I("prt <n> io0d_entropy;");
+                    }
+
+                    if (ii == 1)
+                    {
+                        I("io1a_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras', %tol = 0.0000000000001));");
+                        if (sign == 1) Helper_Negate("io1a_gras");
+                        I("prt <n> io1a_gras;");
+                    }
+
+                    if (ii == 2)
+                    {
+                        I("#exo2 = (  ('c','b'), ('b','a')  );");
+
+                        I("io2a_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras', %tol = 0.0000000000001));");
+                        if (sign == 1) Helper_Negate("io2a_gras");
+                        I("prt <n> io2a_gras;");
+
+                        I("io2a_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'entropy', %tol = 0.0001));");
+                        if (sign == 1) Helper_Negate("io2a_entropy");
+                        I("prt <n> io2a_entropy;"); //This one is BAD, does not converge with status 7...
+
+                        I("io2b_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras', #exo = #exo2, %tol = 0.0000000000001));");
+                        if (sign == 1) Helper_Negate("io2b_gras");
+                        I("prt <n> io2b_gras;");
+
+                    }
+
+                    foreach (GekkoTime t in new GekkoTimeIterator(new GekkoTime(EFreq.A, year, 1), new GekkoTime(EFreq.A, year, 1)))
+                    {
+                        if (ii == 0)
+                        {
+                            Helper_CompareCells("io0a_ras", "io0a_entropy", deltaHere, rows, cols, t);
+                            Helper_CompareCells("io0a_ras", "io0a_rasw0", deltaHere, rows, cols, t);
+                            Helper_CompareCells("io0c_ras", "io0a_rasw1", deltaHere, rows, cols, t);
+                            Helper_CompareCells("io0a_ras", "io0a_gras", deltaHere, rows, cols, t);
+                            Helper_CompareCells("io0d_entropy", "io0c_ras", deltaHere, rows, cols, t);
+                            Helper_CompareCells("io0d_entropy", "io0c_gras", 5d * deltaHere, rows, cols, t); //has to augment
+                                                                                                             //Test the 2 restrictions
+                            Assert.AreEqual((O.GetIVariableFromString("io0b_entropy[a,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t),
+                                            (O.GetIVariableFromString("io0b_entropy[a,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere);
+                            Assert.AreEqual((O.GetIVariableFromString("io0b_entropy[b,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t) +
+                                            (O.GetIVariableFromString("io0b_entropy[c,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), sum, deltaHere);
+
+                        }
+                        else if (ii == 1)
+                        {
+                            //See Gauss program above
+                            double deltaHere2 = 0.0000001d;
+                            Assert.AreEqual(-0.65964417, (O.GetIVariableFromString("io1a_gras[a,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(3.1093591, (O.GetIVariableFromString("io1a_gras[a,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(4.7803250, (O.GetIVariableFromString("io1a_gras[a,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(1.7699601, (O.GetIVariableFromString("io1a_gras[a,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(3.6140556, (O.GetIVariableFromString("io1a_gras[b,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(4.6329270, (O.GetIVariableFromString("io1a_gras[b,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(5.6981252, (O.GetIVariableFromString("io1a_gras[b,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(1.0548921, (O.GetIVariableFromString("io1a_gras[b,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(7.0455885, (O.GetIVariableFromString("io1a_gras[c,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(8.2577139, (O.GetIVariableFromString("io1a_gras[c,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(9.5215498, (O.GetIVariableFromString("io1a_gras[c,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(1.1751477, (O.GetIVariableFromString("io1a_gras[c,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                        }
+                        else
+                        {
+                            //See Gauss program above
+                            double deltaHere2 = 0.0000001d;
+                            Assert.AreEqual(-1.2294873, (O.GetIVariableFromString("io2a_gras[a,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(1.6048915, (O.GetIVariableFromString("io2a_gras[a,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(0d, (O.GetIVariableFromString("io2a_gras[a,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(2.6245958, (O.GetIVariableFromString("io2a_gras[a,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(-3.2409029, (O.GetIVariableFromString("io2a_gras[b,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(-5.4748857, (O.GetIVariableFromString("io2a_gras[b,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(3.7157886, (O.GetIVariableFromString("io2a_gras[b,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(0d, (O.GetIVariableFromString("io2a_gras[b,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(-1.5296098, (O.GetIVariableFromString("io2a_gras[c,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(3.8699942, (O.GetIVariableFromString("io2a_gras[c,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(-5.7157886, (O.GetIVariableFromString("io2a_gras[c,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(3.3754042, (O.GetIVariableFromString("io2a_gras[c,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+
+                            //See Gauss program above, and add for io[c,b] and io[b,a]
+                            //In the Gauss program, the cells are removed by setting them = 0, and the values removed from totals.
+                            //In the Gekko program, this is easier.
+                            deltaHere2 = 0.0000001d;
+                            Assert.AreEqual(-1.4519130, (O.GetIVariableFromString("io2b_gras[a,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(2.0524897, (O.GetIVariableFromString("io2b_gras[a,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(0d, (O.GetIVariableFromString("io2b_gras[a,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(2.3994233, (O.GetIVariableFromString("io2b_gras[a,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(-3d, (O.GetIVariableFromString("io2b_gras[b,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(-5.0524897, (O.GetIVariableFromString("io2b_gras[b,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(3.0524897, (O.GetIVariableFromString("io2b_gras[b,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(0d, (O.GetIVariableFromString("io2b_gras[b,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(-1.5480870, (O.GetIVariableFromString("io2b_gras[c,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(3d, (O.GetIVariableFromString("io2b_gras[c,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(-5.0524897, (O.GetIVariableFromString("io2b_gras[c,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+                            Assert.AreEqual(3.6005767, (O.GetIVariableFromString("io2b_gras[c,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere2);
+
+                            //Helper_CompareCells("io2a_entropy", "io2a_gras", deltaHere, rows, cols, t);
+                        }
                     }
                 }
             }
         }
+
 
         private static void Helper_CompareCells(string goal, string trial, double deltaHere, List<string> rows, List<string> cols, GekkoTime t)
         {
