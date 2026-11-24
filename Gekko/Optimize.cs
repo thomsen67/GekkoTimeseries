@@ -87,6 +87,7 @@ namespace Gekko
         public List<int> cells = new List<int>(); //cell numbers in OptimizeCells
         public List<double> coefficients = new List<double>();
         public double target = 0d;
+        public int dim = -1; //for sum constraints: the dimension they sum over (0 = row sums, 1 = col sums, ...). -1 for #constraints
     }
 
     /// <summary>
@@ -113,7 +114,8 @@ namespace Gekko
     {
         Ok,
         Infeasible, //a constraint has no terms with the same sign as its target, so it can never be met
-        Diverged //cells have grown to infinity (or NaN), so the constraints cannot all be met without changing signs
+        Diverged, //cells have grown to infinity (or NaN), so the constraints cannot all be met without changing signs
+        InconsistentBlocks //the rows/cols fall into independent blocks, and in some block the row targets do not sum to the col targets
     }
 
     class Optimize
@@ -825,8 +827,8 @@ namespace Gekko
             int nExoPartial = exo.Count(e => e.factor > 0d && e.factor < 1d);
 
             DateTime t3 = DateTime.Now;
-            int iterations; double error; double error2; int worst; EGrasStatus status;
-            double[] xResult = OptimizeGRAS(x, constraints, exo, o.rasGrasMinIterations - 1, o.rasGrasMaxIterations - 1, o.toleranceAbsolute, o.constraintsUsePreciseEntropyMeasure, out iterations, out error, out error2, out worst, out status);
+            int iterations; double error; double error2; int worst; EGrasStatus status; string blockProblems;
+            double[] xResult = OptimizeGRAS(x, constraints, exo, o.rasGrasMinIterations - 1, o.rasGrasMaxIterations - 1, o.toleranceAbsolute, o.constraintsUsePreciseEntropyMeasure, out iterations, out error, out error2, out worst, out status, out blockProblems);
             string sExtra = null;
             if (nExtraConstraints > 0) sExtra += " with " + nExtraConstraints + " constraint" + G.S(nExtraConstraints);
             if (nExtraConstraints > 0 && o.constraintsUsePreciseEntropyMeasure)
@@ -842,6 +844,10 @@ namespace Gekko
             if (status == EGrasStatus.Diverged)
             {
                 new Error("Optimization " + period + " (" + o.type + ") failed on " + ni + "x" + nj + " cells" + sExtra + ": the cells in " + constraints[worst].name + " grew without bound (overflow). The constraints probably cannot all be met without changing the sign of some cells, or they contradict each other.");
+            }
+            if (status == EGrasStatus.InconsistentBlocks)
+            {
+                new Error("Optimization " + period + " (" + o.type + ") failed on " + ni + "x" + nj + " cells" + sExtra + ": " + blockProblems);
             }
             if (iterations == -1) new Error("Optimization " + period + " (" + o.type + ") failed on " + ni + "x" + nj + " cells" + sExtra + " using " + o.rasGrasMaxIterations + " iteration" + G.S(o.rasGrasMaxIterations) + " with error " + error.ToString("G8") + " and error2 " + error2.ToString("G8") + " (largest gap in " + constraints[worst].name + ") in " + G.Seconds(t3));
             G.Writeln2("Optimized " + period + " (" + o.type + ") " + ni + "x" + nj + " cells" + sExtra + " using " + iterations + " iteration" + G.S(iterations) + " with error " + error.ToString("G8") + " and error2 " + error2.ToString("G8") + " in " + G.Seconds(t3));
@@ -860,6 +866,7 @@ namespace Gekko
                 temp[i] = new OptimizeConstraint();
                 temp[i].name = label + " '" + names[i] + "'";
                 temp[i].target = sums[i];
+                temp[i].dim = dim;
             }
             for (int k = 0; k < cells.Count; k++)
             {
@@ -927,8 +934,10 @@ namespace Gekko
         /// exo (may be null): exogenized cells. For each, the part factor * x0 is held fixed, and only the rest is balanced.
         /// The constraints given are not changed: the fixed parts are subtracted from the targets in a working copy.
         /// error2 and worst refer to the final cells (fixed parts included) and the constraints as given.
+        /// blockProblems: if status = InconsistentBlocks, a description of the blocks whose totals do not match (see
+        /// GRASCheckBlocks()), otherwise null. The check is done before iterating, and again if the run does not converge.
         /// </summary>
-        static double[] OptimizeGRAS(double[] x0, List<OptimizeConstraint> constraints, List<OptimizeExo> exo, int iterMin, int iterMax, double tol, bool precise, out int iterations, out double error, out double error2, out int worst, out EGrasStatus status)
+        static double[] OptimizeGRAS(double[] x0, List<OptimizeConstraint> constraints, List<OptimizeExo> exo, int iterMin, int iterMax, double tol, bool precise, out int iterations, out double error, out double error2, out int worst, out EGrasStatus status, out string blockProblems)
         {
             //
             // This is the 'real' generic GRAS algorithm.
@@ -972,6 +981,7 @@ namespace Gekko
                     OptimizeConstraint w = new OptimizeConstraint();
                     w.name = constraint.name;
                     w.target = constraint.target;
+                    w.dim = constraint.dim;
                     for (int n = 0; n < constraint.cells.Count; n++)
                     {
                         int k = constraint.cells[n];
@@ -984,8 +994,12 @@ namespace Gekko
                 }
             }
 
+            //Blocks whose totals do not match, seen already in the start values: no point in iterating
+            blockProblems = GRASCheckBlocks(x, work, tol);
+            if (blockProblems != null) status = EGrasStatus.InconsistentBlocks;
+
             error = double.NaN;
-            for (int iter = 0; iter < iterMax; iter++)
+            for (int iter = 0; status == EGrasStatus.Ok && iter < iterMax; iter++)
             {
                 error = 0d;
                 for (int c = 0; c < work.Count; c++)
@@ -1006,6 +1020,14 @@ namespace Gekko
                 }
             }
 
+            if (iterations == -1 && status == EGrasStatus.Ok)
+            {
+                //Not converged: check the blocks again with the current cells, where rows/cols with a zero target may have been
+                //set to 0 during the run, which can split a block into smaller blocks whose totals do not match
+                blockProblems = GRASCheckBlocks(x, work, tol);
+                if (blockProblems != null) status = EGrasStatus.InconsistentBlocks;
+            }
+
             if (fixedPart != null)
             {
                 for (int k = 0; k < x.Length; k++) x[k] += fixedPart[k]; //add the fixed parts back
@@ -1022,8 +1044,102 @@ namespace Gekko
                     largest = c;
                 }
             }
-            if (status == EGrasStatus.Ok) worst = largest;
+            if (status == EGrasStatus.Ok || status == EGrasStatus.InconsistentBlocks) worst = largest;
             return x;
+        }
+
+        /// <summary>
+        /// Connected-components check (as in the Python GRAS package). Sum constraints (rows, cols, ...) that are linked through
+        /// non-zero cells form blocks: each block is a separate balancing problem, because its cells only appear in the block's
+        /// own sum constraints. So within each block, the targets of each dimension must add up to the same (row targets = col
+        /// targets). This is a necessary condition for a solution, also with #constraints (which can only restrict the cells
+        /// further), but not a sufficient one. #constraints (dim = -1) are not part of the blocks. Zero cells link nothing,
+        /// since GRAS keeps zeros at zero. Finding the blocks is exact, using union-find (roughly linear in the number of cells).
+        /// A block is reported if its dimension sums differ by more than tol times its number of sum constraints (each of
+        /// them is only met within tol). Returns a description of the inconsistent blocks, or null if there are none.
+        /// </summary>
+        private static string GRASCheckBlocks(double[] x, List<OptimizeConstraint> constraints, double tol)
+        {
+            int n = constraints.Count;
+            int[] parent = new int[n];
+            for (int c = 0; c < n; c++) parent[c] = c;
+            int Find(int node)
+            {
+                while (parent[node] != node)
+                {
+                    parent[node] = parent[parent[node]]; //path halving
+                    node = parent[node];
+                }
+                return node;
+            }
+
+            int[] firstSeen = new int[x.Length]; //for each cell: the first sum constraint it was seen in (-1: none yet)
+            for (int k = 0; k < x.Length; k++) firstSeen[k] = -1;
+            for (int c = 0; c < n; c++)
+            {
+                if (constraints[c].dim < 0) continue; //#constraints are not part of the blocks
+                foreach (int k in constraints[c].cells)
+                {
+                    if (x[k] == 0d) continue; //a zero cell links nothing
+                    if (firstSeen[k] == -1) firstSeen[k] = c;
+                    else parent[Find(c)] = Find(firstSeen[k]); //the cell links its row and its col (and so on)
+                }
+            }
+
+            //Per block: the sum of the targets in each dimension, and the names of its sum constraints
+            List<int> roots = new List<int>(); //blocks in order of first appearance, so that messages are stable
+            Dictionary<int, Dictionary<int, double>> sums = new Dictionary<int, Dictionary<int, double>>();
+            Dictionary<int, List<string>> names = new Dictionary<int, List<string>>();
+            SortedDictionary<int, string> dimLabels = new SortedDictionary<int, string>(); //e.g. 0 --> "row", from the names "row 'a'"
+            for (int c = 0; c < n; c++)
+            {
+                OptimizeConstraint constraint = constraints[c];
+                if (constraint.dim < 0) continue;
+                int root = Find(c);
+                if (!sums.ContainsKey(root))
+                {
+                    roots.Add(root);
+                    sums.Add(root, new Dictionary<int, double>());
+                    names.Add(root, new List<string>());
+                }
+                sums[root].TryGetValue(constraint.dim, out double s);
+                sums[root][constraint.dim] = s + constraint.target;
+                names[root].Add(constraint.name);
+                if (!dimLabels.ContainsKey(constraint.dim))
+                {
+                    string label = constraint.name == null ? null : constraint.name.Split(' ')[0];
+                    dimLabels.Add(constraint.dim, string.IsNullOrEmpty(label) ? "dimension " + constraint.dim : label);
+                }
+            }
+
+            const int maxBlocksShown = 5;
+            const int maxNamesShown = 10;
+            StringBuilder sb = new StringBuilder();
+            int bad = 0;
+            foreach (int root in roots)
+            {
+                double min = double.PositiveInfinity;
+                double max = double.NegativeInfinity;
+                foreach (int d in dimLabels.Keys)
+                {
+                    sums[root].TryGetValue(d, out double s); //0 if the block has no sum constraints in this dimension
+                    min = Math.Min(min, s);
+                    max = Math.Max(max, s);
+                }
+                List<string> nm = names[root];
+                if (max - min <= tol * nm.Count) continue;
+                bad++;
+                if (bad > maxBlocksShown) continue;
+                List<string> parts = new List<string>();
+                foreach (int d in dimLabels.Keys)
+                {
+                    sums[root].TryGetValue(d, out double s);
+                    parts.Add(dimLabels[d] + " targets sum to " + s.ToString("G8"));
+                }
+                sb.Append(" Block with " + string.Join(", ", nm.Take(maxNamesShown)) + (nm.Count > maxNamesShown ? ", ... (" + nm.Count + " in all)" : "") + ": " + string.Join(", ", parts) + ".");
+            }
+            if (bad == 0) return null;
+            return "the rows/cols fall into " + roots.Count + " independent block" + G.S(roots.Count) + " (linked through non-zero cells), and in " + bad + " of them the row and col targets do not add up to the same, so there is no solution." + sb.ToString() + (bad > maxBlocksShown ? " (Only the first " + maxBlocksShown + " are shown.)" : "");
         }
 
         /// <summary>

@@ -4369,7 +4369,7 @@ namespace UnitTests
 
         [TestMethod]
         public void _Test_DlinkPaths()
-        {            
+        {
             Assert.AreEqual(@"k:\MAKROBK_KILDE\2025_10_01\tth\test\makrobk_grunddata",
             DlinkCommon.Dlink_FromDlinkFileToDataFile(@"K:\MAKROBK\tth\test\makrobk_grunddata", false));
 
@@ -22140,12 +22140,12 @@ namespace UnitTests
             string h2 = "5b7fc0f4";
 
             if (true)
-            {                
+            {
                 I("reset;");
                 I("time 2001 2003;");
-                I("x = 2, 3, 4;");               
+                I("x = 2, 3, 4;");
                 Assert.AreEqual(h1, Program.DataHash().Substring(0, 8));
-                I("tracedelete();");                
+                I("tracedelete();");
                 Assert.AreEqual(h2, Program.DataHash().Substring(0, 8));
                 // -----------
                 I("reset;");
@@ -22154,7 +22154,7 @@ namespace UnitTests
                 I("write datahash;");
                 Assert.AreEqual(h1, Program.DataHash().Substring(0, 8));
                 Globals.unitTestScreenOutput.Clear();
-                I("read datahash;");                
+                I("read datahash;");
                 Assert.IsTrue(Globals.unitTestScreenOutput.ToString().Contains(" (datahash: " + h1));
                 Assert.AreEqual(h1, Program.DataHash().Substring(0, 8));
                 // -----------
@@ -26048,7 +26048,7 @@ print(df2)
                 I("colsum[a]= 10;"); I("colsum[b]= 16;"); I("colsum[c]= 20;"); I("colsum[d]= 4;");
                 string code1 = "io1a_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras',  %tol = 0.0000000000001));";
                 string code2 = "io1a_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras',  %tol = 0.0000000000001, %strictmiss = 'yes'));";
-                                
+
                 if (i == 0)
                 {
                     I(code1);
@@ -26116,7 +26116,7 @@ print(df2)
                     I("delete io[b,c];");
                     I(code1);
                     FAIL("prt io1a_gras[b,c];"); //Must not exist
-                    I("prt io1a_gras[b,d];");                    
+                    I("prt io1a_gras[b,d];");
                     //Following is used in next test
                     d1 = (O.GetIVariableFromString("io1a_gras[b,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2001, 1));
                     n++;
@@ -26127,7 +26127,7 @@ print(df2)
                     I("io[b,c] = 0;");
                     I(code1);
                     I("prt io1a_gras[b,c];"); //Must exist
-                    I("prt io1a_gras[b,d];");                    
+                    I("prt io1a_gras[b,d];");
                     //Following is used in next test
                     double d2 = (O.GetIVariableFromString("io1a_gras[b,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2001, 1));
                     Assert.AreEqual(d1, d2);
@@ -26135,6 +26135,123 @@ print(df2)
                 }
             }
             Assert.AreEqual(9, n);
+        }
+
+        [TestMethod]
+        public void _Test_Balance4()
+        {
+            /* A NOTE ON THE GRAS METHOD, Temurshoev, Umed; Miller, Ronald E.; Bouwmeester, Maaike C., 2013
+              
+            cells:
+            7, 3, 5, -3
+            2, 9, 8, 0
+            -2, 0, 2, 0
+
+            row target:
+            15, 26, -1            
+
+            col target:
+            9, 16, 17, -2
+
+            Result:
+            8.424, 3.375, 5.2 ,-2
+            3.001, 12.625, 10.374, 0
+            -2.425, 0.0, 1.425, 0             
+             
+            */
+
+            double deltaHere = 0.001d;  //!! adjust this if convergence criteria change!!
+            int year = 2020;            
+            List<string> rows = new List<string>() { "a", "b", "c" };
+            List<string> cols = new List<string>() { "a", "b", "c", "d" };
+            I("reset;");
+            I("time " + year + " " + year + ";");
+            I("io = series(2);");
+            I("#rownames = " + Stringlist.GetListWithCommas(rows) + ";");
+            I("#colnames = " + Stringlist.GetListWithCommas(cols) + ";");
+            I("io[a,a] = 7;"); I("io[a,b] = 3;"); I("io[a,c] = 5;"); I("io[a,d] = -3;");
+            I("io[b,a] = 2;"); I("io[b,b] = 9;"); I("io[b,c] = 8;"); I("io[b,d] = 0;");
+            I("io[c,a] = -2;"); I("io[c,b] = 0;"); I("io[c,c] = 2;"); I("io[c,d] = 0;");
+            I("rowsum = series(1);");
+            I("rowsum[a]= 15;"); I("rowsum[b]= 26;"); I("rowsum[c]= -1;");
+            I("colsum = series(1);");
+            I("colsum[a]= 9;"); I("colsum[b]= 16;"); I("colsum[c]= 17;"); I("colsum[d]= -2;");
+            I("io2 = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras'));");
+            I("prt <n> io2;");
+            Assert.AreEqual(8.424d, (O.GetIVariableFromString("io2[a,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+            Assert.AreEqual(3.375d, (O.GetIVariableFromString("io2[a,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+            Assert.AreEqual(5.2d, (O.GetIVariableFromString("io2[a,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+            Assert.AreEqual(-2d, (O.GetIVariableFromString("io2[a,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+            Assert.AreEqual(3.001d, (O.GetIVariableFromString("io2[b,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+            Assert.AreEqual(12.625d, (O.GetIVariableFromString("io2[b,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+            Assert.AreEqual(10.374d, (O.GetIVariableFromString("io2[b,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+            Assert.AreEqual(0d, (O.GetIVariableFromString("io2[b,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+            Assert.AreEqual(-2.425d, (O.GetIVariableFromString("io2[c,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+            Assert.AreEqual(0.0d, (O.GetIVariableFromString("io2[c,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+            Assert.AreEqual(1.425d, (O.GetIVariableFromString("io2[c,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+            Assert.AreEqual(0d, (O.GetIVariableFromString("io2[c,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+        }
+
+        [TestMethod]
+        public void _Test_Balance5()
+        {
+            /* An example from the DST pygras2 code.
+             * 
+             A = pd.DataFrame(
+                 [[10.0, 5.0, 1.0],
+                  [ 3.0, 0.0, 4.0],
+                  [ 2.0, 6.0, -2.0],
+                  [ 4.0, 2.0, 3.0]],
+                 index=["p0", "p1", "p2", "p3"],
+                 columns=["i0", "i1", "i2"],
+             )
+
+             target_rows = pd.Series({"p0": 18.0, "p1": 8.0, "p2": 7.0, "p3": 0.0})   # n×1
+             target_cols = pd.Series({"i0": 19.0, "i1": 14.0, "i2": 0.0})             # m×1
+             assert np.isclose(target_rows.sum(), target_cols.sum()), "Række- og søjletotaler skal have samme sum"
+             config = GrasConfig(convergence_threshold=1e-10, max_iterations=10_000, algorithm="gras")
+             res = gras(A, target_rows, target_cols, config).results
+
+            	    i0          i1	        i2
+                p0	11.464823	6.019849	0.515329
+                p1	5.002140	0.000000	2.997860
+                p2	2.533038	7.980151	−3.513189
+                p3	0.000000	0.000000	0.000000
+              
+            */
+
+            double deltaHere = 0.001d;  //!! adjust this if convergence criteria change!!
+            int year = 2020;
+            List<string> rows = new List<string>() { "a", "b", "c", "d" };
+            List<string> cols = new List<string>() { "a", "b", "c" };
+            I("reset;");
+            I("time " + year + " " + year + ";");
+            I("io = series(2);");
+            I("#rownames = " + Stringlist.GetListWithCommas(rows) + ";");
+            I("#colnames = " + Stringlist.GetListWithCommas(cols) + ";");
+            I("io[a,a] = 10;"); I("io[a,b] = 5;"); I("io[a,c] = 1;");
+            I("io[b,a] = 3;"); I("io[b,b] = 0;"); I("io[b,c] = 4;");
+            I("io[c,a] = 2;"); I("io[c,b] = 6;"); I("io[c,c] = -2;");
+            I("io[d,a] = 4;"); I("io[d,b] = 2;"); I("io[d,c] = 3;");
+            I("rowsum = series(1);");
+            I("rowsum[a]= 18;"); I("rowsum[b]= 8;"); I("rowsum[c]= 7;"); I("rowsum[d]=0;");
+            I("colsum = series(1);");
+            I("colsum[a]= 19;"); I("colsum[b]= 14;"); I("colsum[c]= 0;");
+            I("io2 = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras'));");
+            I("prt <n> io2;");
+            Assert.AreEqual(11.464823d, (O.GetIVariableFromString("io2[a,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+            Assert.AreEqual(6.019849d, (O.GetIVariableFromString("io2[a,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+            Assert.AreEqual(0.515329d, (O.GetIVariableFromString("io2[a,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);            
+            Assert.AreEqual(5.002140d, (O.GetIVariableFromString("io2[b,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+            Assert.AreEqual(0.000000d, (O.GetIVariableFromString("io2[b,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+            Assert.AreEqual(2.997860d, (O.GetIVariableFromString("io2[b,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);            
+            Assert.AreEqual(2.533038d, (O.GetIVariableFromString("io2[c,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+            Assert.AreEqual(7.980151d, (O.GetIVariableFromString("io2[c,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+            Assert.AreEqual(-3.513189d, (O.GetIVariableFromString("io2[c,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+            Assert.AreEqual(0d, (O.GetIVariableFromString("io2[d,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+            Assert.AreEqual(0d, (O.GetIVariableFromString("io2[d,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+            Assert.AreEqual(0d, (O.GetIVariableFromString("io2[d,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
+
         }
 
         [TestMethod]
