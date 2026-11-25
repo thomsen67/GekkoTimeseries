@@ -26564,26 +26564,35 @@ print(df2)
                     {
                         if (ii == 0)
                         {
-                            // === io0a ===
+                            //Completely free
+                            // -----------------------------------------------------------------------
                             //io0a_ras == io0a_gras == io0c_rasw0 == io0a_entropy
+                            // -----------------------------------------------------------------------
                             Helper_CompareCells("io0a_ras", "io0a_entropy", deltaHere, rows, cols, t);
                             Helper_CompareCells("io0a_ras", "io0c_rasw0", deltaHere, rows, cols, t);
                             Helper_CompareCells("io0a_ras", "io0a_gras", deltaHere, rows, cols, t);
 
-                            // === io0b ===
+                            // === linear constraints ===
+                            // -----------------------------------------------------------------------
+                            // io0b_entropy == io0b_gras
+                            // -----------------------------------------------------------------------
                             Helper_CompareCells("io0b_entropy", "io0b_gras", 5d * deltaHere, rows, cols, t);
                             //The one below is technically broken, but does not use an implicit Newton solver. It is best for conditions where abs coeffecients are very similar.
-                            double BAD = 100000d; Helper_CompareCells("io0b_entropy", "io0b_gras_nonprecise", BAD * deltaHere, rows, cols, t);
+                            double BAD = 100000d; 
+                            Helper_CompareCells("io0b_entropy", "io0b_gras_nonprecise", BAD * deltaHere, rows, cols, t);
                             Assert.AreEqual((O.GetIVariableFromString("io0b_entropy[a,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t),
                                             (O.GetIVariableFromString("io0b_entropy[a,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere);
                             Assert.AreEqual(3d * (O.GetIVariableFromString("io0b_entropy[b,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t) +
                                             2d * (O.GetIVariableFromString("io0b_entropy[c,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), 2d * sum, deltaHere);
 
-                            // === io0c ===
+                            // === a fixed cell ===
+                            // -----------------------------------------------------------------------
+                            // io0c_ras == io0c_rasw1 == io0c_gras == io0c_entropy == io0b1_entropy
+                            // -----------------------------------------------------------------------
                             Helper_CompareCells("io0c_ras", "io0c_rasw1", deltaHere, rows, cols, t);
-                                                        
-                            Helper_CompareCells("io0b1_entropy", "io0c_ras", deltaHere, rows, cols, t);
-                            Helper_CompareCells("io0b1_entropy", "io0c_gras", 5d * deltaHere, rows, cols, t); //has to augment                                                                                                             //Test the 2 restrictions
+                            Helper_CompareCells("io0c_ras", "io0c_gras", deltaHere, rows, cols, t);
+                            Helper_CompareCells("io0c_ras", "io0c_entropy", deltaHere, rows, cols, t);
+                            Helper_CompareCells("io0c_ras", "io0b1_entropy", 5d * deltaHere, rows, cols, t);                                                                                                                                      //Test the 2 restrictions
                             
                         }
                         else if (ii == 1)
