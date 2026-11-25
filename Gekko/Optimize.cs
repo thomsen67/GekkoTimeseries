@@ -660,10 +660,11 @@ namespace Gekko
                                 //an inconsistent gradient (unless abs(aij) = 1), and setting all weights = 1 does not give the same
                                 //result as no weights. Probably intended, consistent with the unweighted case above (a weight w then
                                 //works like an exponent 1/w on the factor the cell would otherwise get, x/a = m^(1/w)):
-                                //  f += weights[i, j] * Math.Abs(aij) * Theta(ratio);
-                                //  g[k] = weights[i, j] * Math.Sign(aij) * Thetadiff(ratio);
-                                f += weights[i, j] * Theta(ratio);
-                                g[k] = weights[i, j] * Thetadiff(ratio);
+                                //WAS: before bugfix:
+                                //f += weights[i, j] * Theta(ratio);
+                                //g[k] = weights[i, j] * Thetadiff(ratio);
+                                f += weights[i, j] * Math.Abs(aij) * Theta(ratio);
+                                g[k] = weights[i, j] * Math.Sign(aij) * Thetadiff(ratio);
                             }
                         }
                         else if (o.type == EOptimizeType.Entropy2003)
