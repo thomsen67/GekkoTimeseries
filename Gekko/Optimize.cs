@@ -1185,8 +1185,7 @@ namespace Gekko
 
             if (precise && f > 0d && !G.IsNumericalError(f) && OptimizePreciseEntropy.GRASPreciseNeeded(constraint))
             {
-                //Precise and more complicated entropy measure: coefficients of different sizes, so the closed-form factor f is not the exact
-                //minimum entropy step. Remove this block and the GRASPrecise...() methods to get rid of the Newton code.
+                //Precise and more complicated entropy measure.
                 //(f = 0 or f = infinity just sets cells to 0, which is the same whatever the coefficients.)
                 OptimizePreciseEntropy.GRASPreciseStep(x, constraint, flip, Math.Abs(constraint.target), f, tol);
                 return gap;
