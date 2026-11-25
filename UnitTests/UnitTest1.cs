@@ -26259,6 +26259,32 @@ print(df2)
 
         }
 
+        [TestMethod]
+        public void _Test_Balance6()
+        {
+            //Test of independent blocks with non-consistent row/coltotals (for the blocks)
+            Globals.unitTestScreenOutput.Clear();            
+            int year = 2020;
+            List<string> rows = new List<string>() { "a", "b", "c", "d" };
+            List<string> cols = new List<string>() { "a", "b", "c", "d" };
+            I("reset;");
+            I("time " + year + " " + year + ";");
+            I("io = series(2);");
+            I("#rownames = " + Stringlist.GetListWithCommas(rows) + ";");
+            I("#colnames = " + Stringlist.GetListWithCommas(cols) + ";");
+            I("io[a,a] = 1;"); I("io[a,b] = 2;"); I("io[a,c] = 0;"); I("io[a,d] = 0;");
+            I("io[b,a] = 3;"); I("io[b,b] = 4;"); I("io[b,c] = 0;"); I("io[b,d] = 0;");
+            I("io[c,a] = 0;"); I("io[c,b] = 0;"); I("io[c,c] = 5;"); I("io[c,d] = 6;");
+            I("io[d,a] = 0;"); I("io[d,b] = 0;"); I("io[d,c] = 7;"); I("io[d,d] = 8;");
+            I("rowsum = series(1);");
+            I("rowsum[a]= 11;"); I("rowsum[b]= 10;"); I("rowsum[c]= 10;"); I("rowsum[d]=10;");
+            I("colsum = series(1);");
+            I("colsum[a]= 10;"); I("colsum[b]= 10;"); I("colsum[c]= 11;"); I("colsum[d]= 10;");
+            FAIL("io2 = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras'));");
+            string s = System.Text.RegularExpressions.Regex.Replace(Globals.unitTestScreenOutput.ToString(), @"\s+", " ");
+            Assert.IsTrue(s.Contains("fall into 2 independent blocks (linked through non-zero cells"));
+        }
+
         /// <summary>
         /// Beware: side effects!
         /// </summary>
