@@ -26451,9 +26451,9 @@ print(df2)
                         I("#exo = (  ('a','a'),  );");
 
                         // =======================================================
-                        // No restrictions, different algorithms
+                        // io0a: No restrictions, different algorithms
                         // =======================================================
-
+                                                
                         I("io0a_ras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'ras'));");
                         if (sign == 1) Helper_Negate("io0a_ras");
                         I("prt <n> io0a_ras;");
@@ -26487,7 +26487,7 @@ print(df2)
                         I("prt <n> io0a_distrel;");
                         
                         // =======================================================
-                        // Constraints, different algorithms
+                        // io0b: Constraints, different algorithms
                         // =======================================================
                         
                         I("io0b_gras = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints1, %type = 'gras', %preciseCond = 'yes'));");
@@ -26504,24 +26504,24 @@ print(df2)
                         I("prt <n> io0b_entropy;");
 
                         //Constraint that works same as #exo, setting cell [a,a] is = 10.
-                        I("io0d_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints2, %type = 'entropy'));");
-                        if (sign == 1) Helper_Negate("io0d_entropy");
-                        I("prt <n> io0d_entropy;");
+                        I("io0b1_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints2, %type = 'entropy'));");
+                        if (sign == 1) Helper_Negate("io0b1_entropy");
+                        I("prt <n> io0b1_entropy;");
 
                         // =======================================================
-                        // Exogenization (possibly with weights), different algorithms
+                        // io0c: Exogenization (possibly with weights), different algorithms
                         // =======================================================
 
                         //Only testing special cases
                         I("#exow0 = (  ('a','a', 0.00),  );"); //0% fixed, same as no #exo
-                        I("io0a_rasw0 = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exow0, %type = 'ras'));");
-                        if (sign == 1) Helper_Negate("io0a_rasw0");
-                        I("prt <n> io0a_rasw0;");
+                        I("io0c_rasw0 = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exow0, %type = 'ras'));");
+                        if (sign == 1) Helper_Negate("io0c_rasw0");
+                        I("prt <n> io0c_rasw0;");
                         
                         I("#exow1 = (  ('a','a', 1.00),  );"); //100% fixed, same as normal #exo
-                        I("io0a_rasw1 = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exow1, %type = 'ras'));");
-                        if (sign == 1) Helper_Negate("io0a_rasw1");
-                        I("prt <n> io0a_rasw1;");
+                        I("io0c_rasw1 = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exow1, %type = 'ras'));");
+                        if (sign == 1) Helper_Negate("io0c_rasw1");
+                        I("prt <n> io0c_rasw1;");
 
                         I("io0c_ras = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exo, %type = 'ras'));");
                         if (sign == 1) Helper_Negate("io0c_ras");
@@ -26564,21 +26564,27 @@ print(df2)
                     {
                         if (ii == 0)
                         {
+                            // === io0a ===
+                            //io0a_ras == io0a_gras == io0c_rasw0 == io0a_entropy
                             Helper_CompareCells("io0a_ras", "io0a_entropy", deltaHere, rows, cols, t);
-                            Helper_CompareCells("io0a_ras", "io0a_rasw0", deltaHere, rows, cols, t);
+                            Helper_CompareCells("io0a_ras", "io0c_rasw0", deltaHere, rows, cols, t);
+                            Helper_CompareCells("io0a_ras", "io0a_gras", deltaHere, rows, cols, t);
+
+                            // === io0b ===
                             Helper_CompareCells("io0b_entropy", "io0b_gras", 5d * deltaHere, rows, cols, t);
                             //The one below is technically broken, but does not use an implicit Newton solver. It is best for conditions where abs coeffecients are very similar.
                             double BAD = 100000d; Helper_CompareCells("io0b_entropy", "io0b_gras_nonprecise", BAD * deltaHere, rows, cols, t);
-                            Helper_CompareCells("io0c_ras", "io0a_rasw1", deltaHere, rows, cols, t);
-                            Helper_CompareCells("io0a_ras", "io0a_gras", deltaHere, rows, cols, t);
-                            Helper_CompareCells("io0d_entropy", "io0c_ras", deltaHere, rows, cols, t);
-                            Helper_CompareCells("io0d_entropy", "io0c_gras", 5d * deltaHere, rows, cols, t); //has to augment
-                                                                                                             //Test the 2 restrictions
                             Assert.AreEqual((O.GetIVariableFromString("io0b_entropy[a,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t),
                                             (O.GetIVariableFromString("io0b_entropy[a,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere);
-                            Assert.AreEqual(3d*(O.GetIVariableFromString("io0b_entropy[b,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t) +
-                                            2d*(O.GetIVariableFromString("io0b_entropy[c,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), 2d*sum, deltaHere);
+                            Assert.AreEqual(3d * (O.GetIVariableFromString("io0b_entropy[b,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t) +
+                                            2d * (O.GetIVariableFromString("io0b_entropy[c,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), 2d * sum, deltaHere);
 
+                            // === io0c ===
+                            Helper_CompareCells("io0c_ras", "io0c_rasw1", deltaHere, rows, cols, t);
+                                                        
+                            Helper_CompareCells("io0b1_entropy", "io0c_ras", deltaHere, rows, cols, t);
+                            Helper_CompareCells("io0b1_entropy", "io0c_gras", 5d * deltaHere, rows, cols, t); //has to augment                                                                                                             //Test the 2 restrictions
+                            
                         }
                         else if (ii == 1)
                         {
