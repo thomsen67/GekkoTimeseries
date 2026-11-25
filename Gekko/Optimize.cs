@@ -1413,8 +1413,8 @@ namespace Gekko
         /// </summary>
         public static void GRASPreciseStep(double[] x, OptimizeConstraint constraint, bool flip, double target, double f, double tol)
         {
+            //TTH: This actually seems robust. Analytical derivatives are used, there are bounds, bisection may be used.
             const int maxNewtonIterations = 100;
-
             //Starting guess: lambda as if all coefficients had their average size (weighted by abs(term)), so that the
             //cells move as with the closed-form factor f
             double absSum = 0d; //sum of abs(terms)
