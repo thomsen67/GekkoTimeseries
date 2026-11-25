@@ -26450,23 +26450,17 @@ print(df2)
                         }
                         I("#exo = (  ('a','a'),  );");
 
+                        // =======================================================
+                        // No restrictions, different algorithms
+                        // =======================================================
+
                         I("io0a_ras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'ras'));");
                         if (sign == 1) Helper_Negate("io0a_ras");
                         I("prt <n> io0a_ras;");
 
-                        if (true)
-                        {
-                            //Only testing special cases
-                            I("#exow0 = (  ('a','a', 0.00),  );"); //0% fixed, same as no #exo
-                            I("io0a_rasw0 = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exow0, %type = 'ras'));");
-                            if (sign == 1) Helper_Negate("io0a_rasw0");
-                            I("prt <n> io0a_rasw0;");
-                            // ---
-                            I("#exow1 = (  ('a','a', 1.00),  );"); //100% fixed, same as #exo
-                            I("io0a_rasw1 = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exow1, %type = 'ras'));");
-                            if (sign == 1) Helper_Negate("io0a_rasw1");
-                            I("prt <n> io0a_rasw1;");
-                        }
+                        I("io0a_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras'));");
+                        if (sign == 1) Helper_Negate("io0a_gras");
+                        I("prt <n> io0a_gras;");
 
                         I("io0a_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'entropy'));");
                         if (sign == 1) Helper_Negate("io0a_entropy");
@@ -26475,10 +26469,6 @@ print(df2)
                         I("io0a_entropy2003 = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'entropy2003'));");
                         if (sign == 1) Helper_Negate("io0a_entropy2003");
                         I("prt <n> io0a_entropy2003;");
-
-                        I("io0a_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras'));");
-                        if (sign == 1) Helper_Negate("io0a_gras");
-                        I("prt <n> io0a_gras;");
 
                         I("io0a_sqdif = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'sqdif'));");
                         if (sign == 1) Helper_Negate("io0a_sqdif");
@@ -26495,13 +26485,11 @@ print(df2)
                         I("io0a_distrel = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'distrel'));");
                         if (sign == 1) Helper_Negate("io0a_distrel");
                         I("prt <n> io0a_distrel;");
-
-                        // -----
-
-                        I("io0b_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints1, %type = 'entropy'));");
-                        if (sign == 1) Helper_Negate("io0b_entropy");
-                        I("prt <n> io0b_entropy;");
-
+                        
+                        // =======================================================
+                        // Constraints, different algorithms
+                        // =======================================================
+                        
                         I("io0b_gras = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints1, %type = 'gras', %preciseCond = 'yes'));");
                         if (sign == 1) Helper_Negate("io0b_gras");
                         I("prt <n> io0b_gras;");
@@ -26511,11 +26499,29 @@ print(df2)
                         if (sign == 1) Helper_Negate("io0b_gras_nonprecise");
                         I("prt <n> io0b_gras_nonprecise;");
 
-                        // -----
+                        I("io0b_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints1, %type = 'entropy'));");
+                        if (sign == 1) Helper_Negate("io0b_entropy");
+                        I("prt <n> io0b_entropy;");
 
-                        I("io0c_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exo, %type = 'entropy'));"); //#exo does not work?                                
-                        if (sign == 1) Helper_Negate("io0c_entropy");
-                        I("prt <n> io0c_entropy;");
+                        //Constraint that works same as #exo, setting cell [a,a] is = 10.
+                        I("io0d_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints2, %type = 'entropy'));");
+                        if (sign == 1) Helper_Negate("io0d_entropy");
+                        I("prt <n> io0d_entropy;");
+
+                        // =======================================================
+                        // Exogenization (possibly with weights), different algorithms
+                        // =======================================================
+
+                        //Only testing special cases
+                        I("#exow0 = (  ('a','a', 0.00),  );"); //0% fixed, same as no #exo
+                        I("io0a_rasw0 = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exow0, %type = 'ras'));");
+                        if (sign == 1) Helper_Negate("io0a_rasw0");
+                        I("prt <n> io0a_rasw0;");
+                        
+                        I("#exow1 = (  ('a','a', 1.00),  );"); //100% fixed, same as normal #exo
+                        I("io0a_rasw1 = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exow1, %type = 'ras'));");
+                        if (sign == 1) Helper_Negate("io0a_rasw1");
+                        I("prt <n> io0a_rasw1;");
 
                         I("io0c_ras = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exo, %type = 'ras'));");
                         if (sign == 1) Helper_Negate("io0c_ras");
@@ -26525,11 +26531,9 @@ print(df2)
                         if (sign == 1) Helper_Negate("io0c_gras");
                         I("prt <n> io0c_gras;");
 
-                        // -----
-
-                        I("io0d_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints2, %type = 'entropy'));");
-                        if (sign == 1) Helper_Negate("io0d_entropy");
-                        I("prt <n> io0d_entropy;");
+                        I("io0c_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exo, %type = 'entropy'));"); //#exo does not work?                                
+                        if (sign == 1) Helper_Negate("io0c_entropy");
+                        I("prt <n> io0c_entropy;");                        
                     }
 
                     if (ii == 1)
@@ -26554,7 +26558,6 @@ print(df2)
                         I("io2b_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras', #exo = #exo2, %tol = 0.0000000000001));");
                         if (sign == 1) Helper_Negate("io2b_gras");
                         I("prt <n> io2b_gras;");
-
                     }
 
                     foreach (GekkoTime t in new GekkoTimeIterator(new GekkoTime(EFreq.A, year, 1), new GekkoTime(EFreq.A, year, 1)))
