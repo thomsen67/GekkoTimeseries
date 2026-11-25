@@ -26533,7 +26533,20 @@ print(df2)
 
                         I("io0c_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exo, %type = 'entropy'));"); //#exo does not work?                                
                         if (sign == 1) Helper_Negate("io0c_entropy");
-                        I("prt <n> io0c_entropy;");                        
+                        I("prt <n> io0c_entropy;");
+
+                        // =======================================================
+                        // io0d: Exogenization and constraints --> [a,a] exogenized to 10, and [a,b] is then the same, and also 3*[b,d] + 2*[c,d] = 12
+                        // =======================================================
+
+                        I("io0d_gras = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints1, #exo = #exo, %type = 'entropy'));");
+                        if (sign == 1) Helper_Negate("io0d_gras");
+                        I("prt <n> io0d_gras;");
+
+                        I("io0d_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints1, #exo = #exo, %type = 'entropy'));");
+                        if (sign == 1) Helper_Negate("io0d_entropy");
+                        I("prt <n> io0d_entropy;");
+
                     }
 
                     if (ii == 1)
@@ -26592,8 +26605,13 @@ print(df2)
                             Helper_CompareCells("io0c_ras", "io0c_rasw1", deltaHere, rows, cols, t);
                             Helper_CompareCells("io0c_ras", "io0c_gras", deltaHere, rows, cols, t);
                             Helper_CompareCells("io0c_ras", "io0c_entropy", deltaHere, rows, cols, t);
-                            Helper_CompareCells("io0c_ras", "io0b1_entropy", 5d * deltaHere, rows, cols, t);                                                                                                                                      //Test the 2 restrictions
-                            
+                            Helper_CompareCells("io0c_ras", "io0b1_entropy", 5d * deltaHere, rows, cols, t);
+
+                            // === a fixed cell and 2 constraints, overlapping with the cell ===
+                            // -----------------------------------------------------------------------
+                            // io0d_gras == io0d_entropy
+                            // -----------------------------------------------------------------------
+                            Helper_CompareCells("io0d_gras", "io0d_entropy", deltaHere, rows, cols, t);
                         }
                         else if (ii == 1)
                         {
