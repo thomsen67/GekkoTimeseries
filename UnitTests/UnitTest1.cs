@@ -26256,11 +26256,45 @@ print(df2)
             Assert.AreEqual(0d, (O.GetIVariableFromString("io2[d,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
             Assert.AreEqual(0d, (O.GetIVariableFromString("io2[d,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
             Assert.AreEqual(0d, (O.GetIVariableFromString("io2[d,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
-
         }
 
         [TestMethod]
         public void _Test_Balance6()
+        {
+            //A row with 0's and a rowtot that is <> 0
+            double deltaHere = 0.001d;  //!! adjust this if convergence criteria change!!
+            int year = 2020;
+            List<string> rows = new List<string>() { "a", "b", "c", "d" };
+            List<string> cols = new List<string>() { "a", "b", "c" };
+            I("reset;");
+            I("time " + year + " " + year + ";");
+            I("io = series(2);");
+            I("#rownames = " + Stringlist.GetListWithCommas(rows) + ";");
+            I("#colnames = " + Stringlist.GetListWithCommas(cols) + ";");
+            I("io[a,a] = 10;"); I("io[a,b] = 5;"); I("io[a,c] = 1;");
+            I("io[b,a] = 3;"); I("io[b,b] = 0;"); I("io[b,c] = 4;");
+            I("io[c,a] = 2;"); I("io[c,b] = 6;"); I("io[c,c] = -2;");
+            I("io[d,a] = 0;"); I("io[d,b] = 0;"); I("io[d,c] = 0;");
+            I("rowsum = series(1);");
+            I("rowsum[a]= 18;"); I("rowsum[b]= 8;"); I("rowsum[c]= 7;"); I("rowsum[d]=10;");
+            I("colsum = series(1);");
+            I("colsum[a]= 19;"); I("colsum[b]= 14;"); I("colsum[c]= 10;");
+            //TODO TODO TODO
+            //TODO TODO TODO
+            //TODO TODO TODO
+            //TODO TODO TODO
+            //TODO TODO TODO
+            //TODO TODO TODO   Provide a better error message for the row that cannot scale (and test better). Still good it fails.
+            //TODO TODO TODO
+            //TODO TODO TODO
+            //TODO TODO TODO
+            //TODO TODO TODO
+            //TODO TODO TODO
+            FAIL("io2 = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras'));");           
+        }
+
+        [TestMethod]
+        public void _Test_Balance7()
         {
             //Test of independent blocks with non-consistent row/coltotals (for the blocks)
             Globals.unitTestScreenOutput.Clear();            
@@ -26475,11 +26509,12 @@ print(df2)
                             I("#constraints2 = (  (  ('a','a'), -10  ),  );");
                         }
                         I("#exo = (  ('a','a'),  );");
+                        I("#weights = (('b','b',2), ('c','c',0.5));");
 
                         // =======================================================
                         // io0a: No restrictions, different algorithms
                         // =======================================================
-                                                
+
                         I("io0a_ras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'ras'));");
                         if (sign == 1) Helper_Negate("io0a_ras");
                         I("prt <n> io0a_ras;");
@@ -26557,7 +26592,7 @@ print(df2)
                         if (sign == 1) Helper_Negate("io0c_gras");
                         I("prt <n> io0c_gras;");
 
-                        I("io0c_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exo, %type = 'entropy'));"); //#exo does not work?                                
+                        I("io0c_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exo, %type = 'entropy'));");
                         if (sign == 1) Helper_Negate("io0c_entropy");
                         I("prt <n> io0c_entropy;");
 
@@ -26565,13 +26600,25 @@ print(df2)
                         // io0d: Exogenization and constraints --> [a,a] exogenized to 10, and [a,b] is then the same, and also 3*[b,d] + 2*[c,d] = 12
                         // =======================================================
 
-                        I("io0d_gras = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints1, #exo = #exo, %type = 'entropy'));");
+                        I("io0d_gras = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints1, #exo = #exo, %type = 'gras', %preciseCond = 'yes'));");
                         if (sign == 1) Helper_Negate("io0d_gras");
                         I("prt <n> io0d_gras;");
 
                         I("io0d_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints1, #exo = #exo, %type = 'entropy'));");
                         if (sign == 1) Helper_Negate("io0d_entropy");
                         I("prt <n> io0d_entropy;");
+
+                        // =======================================================
+                        // io0e: Exogenization, constraints, weights
+                        // =======================================================
+
+                        I("io0e_gras = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints1, #exo = #exo, #weights = #weights, %type = 'gras', %preciseCond = 'yes'));");
+                        if (sign == 1) Helper_Negate("io0e_gras");
+                        I("prt <n> io0e_gras;");
+
+                        I("io0e_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints1, #exo = #exo, #weights = #weights, %type = 'entropy'));");
+                        if (sign == 1) Helper_Negate("io0e_entropy");
+                        I("prt <n> io0e_entropy;");
 
                     }
 
@@ -26638,6 +26685,12 @@ print(df2)
                             // io0d_gras == io0d_entropy
                             // -----------------------------------------------------------------------
                             Helper_CompareCells("io0d_gras", "io0d_entropy", deltaHere, rows, cols, t);
+
+                            // === a fixed cell and 2 constraints, overlapping with the cell + weights ===
+                            // -----------------------------------------------------------------------
+                            // io0e_gras == io0e_entropy
+                            // -----------------------------------------------------------------------
+                            Helper_CompareCells("io0e_gras", "io0e_entropy", 5d * deltaHere, rows, cols, t);
                         }
                         else if (ii == 1)
                         {
