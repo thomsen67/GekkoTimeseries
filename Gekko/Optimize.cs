@@ -135,6 +135,42 @@ namespace Gekko
         InconsistentBlocks //the rows/cols fall into independent blocks, and in some block the row targets do not sum to the col targets
     }
 
+    /// <summary>
+    /// Outcome and statistics of a GRAS run (the generic OptimizeGRAS()). The object is created there and passed down to the
+    /// step methods, which set the status and update the Newton counters.
+    /// </summary>
+    public class OptimizeGRASInfo
+    {
+        public int iterations = -1; //passes over all constraints until convergence, -1 if not converged (signals failure)
+        public double error = double.NaN; //largest abs gap in the last pass (working constraints, measured before each step)
+        public double error2 = double.NaN; //largest abs gap after the run: final cells (fixed parts included), constraints as given
+        public int worst = -1; //constraint that failed (Infeasible/Diverged), otherwise the one with the largest gap (error2)
+        public EGrasStatus status = EGrasStatus.Ok;
+        public string blockProblems = null; //if status = InconsistentBlocks: description of the blocks whose totals do not match
+
+        //Newton statistics (only constraints whose cells have different sizes |coefficient| / weight are solved with Newton)
+        public long newtonSolves = 0; //number of constraint steps solved with Newton
+        public long newtonSteps = 0; //total number of Newton steps (bisection steps included) in these
+        public int newtonMaxSteps = 0; //largest number of Newton steps in one solve
+        public long newtonUnsolved = 0; //solves that stopped without reaching the tolerance (max steps reached, or NaN)
+
+        public double AvgNewtonSteps
+        {
+            get { return newtonSolves == 0 ? 0d : (double)newtonSteps / newtonSolves; }
+        }
+
+        /// <summary>
+        /// For reporting, e.g. " (avg. Newton steps: 2.7 in 1234 solves, max 6)". Empty string if Newton was not used.
+        /// </summary>
+        public string NewtonText()
+        {
+            if (newtonSolves == 0) return "";
+            string s = " (avg. Newton steps: " + AvgNewtonSteps.ToString("0.0") + " in " + newtonSolves + " solve" + (newtonSolves == 1 ? "" : "s") + ", max " + newtonMaxSteps;
+            if (newtonUnsolved > 0) s += ", " + newtonUnsolved + " not solved within tolerance";
+            return s + ")";
+        }
+    }
+
     class Optimize
     {
 
@@ -857,27 +893,28 @@ namespace Gekko
             int nWeights = weights.Count(w => w.weight != 1d);
 
             DateTime t3 = DateTime.Now;
-            int iterations; double error; double error2; int worst; EGrasStatus status; string blockProblems;
-            double[] xResult = OptimizeGRAS(x, constraints, exo, weights, o.rasGrasMinIterations - 1, o.rasGrasMaxIterations - 1, o.toleranceAbsolute, out iterations, out error, out error2, out worst, out status, out blockProblems);
+            OptimizeGRASInfo info;
+            double[] xResult = OptimizeGRAS(x, constraints, exo, weights, o.rasGrasMinIterations - 1, o.rasGrasMaxIterations - 1, o.toleranceAbsolute, out info);
             string sExtra = null;
             if (nExtraConstraints > 0) sExtra += " with " + nExtraConstraints + " constraint" + G.S(nExtraConstraints);
             if (nExo > 0) sExtra += (sExtra == null ? " with " : " and ") + nExo + " exogenization" + G.S(nExo) + (nExoPartial > 0 ? " (" + nExoPartial + " partial)" : "");
             if (nWeights > 0) sExtra += (sExtra == null ? " with " : " and ") + nWeights + " weight" + G.S(nWeights);
-            if (status == EGrasStatus.Infeasible)
+            sExtra += info.NewtonText(); //empty if Newton was not used
+            if (info.status == EGrasStatus.Infeasible)
             {
-                OptimizeConstraint bad = constraints[worst];
+                OptimizeConstraint bad = constraints[info.worst];
                 new Error("Optimization " + period + " (" + o.type + ") failed on " + ni + "x" + nj + " cells" + sExtra + ": " + bad.name + " cannot reach its target " + bad.target.ToString("G8") + ", because " + (nExo > 0 ? "after subtracting the fixed (#exo) parts, " : "") + "it has no terms (coefficient * cell) with the same sign as what is left of the target, and GRAS never changes the sign of a cell. Its sum is " + GRASSum(xResult, bad).ToString("G8") + ".");
             }
-            if (status == EGrasStatus.Diverged)
+            if (info.status == EGrasStatus.Diverged)
             {
-                new Error("Optimization " + period + " (" + o.type + ") failed on " + ni + "x" + nj + " cells" + sExtra + ": the cells in " + constraints[worst].name + " grew without bound (overflow). The constraints probably cannot all be met without changing the sign of some cells, or they contradict each other.");
+                new Error("Optimization " + period + " (" + o.type + ") failed on " + ni + "x" + nj + " cells" + sExtra + ": the cells in " + constraints[info.worst].name + " grew without bound (overflow). The constraints probably cannot all be met without changing the sign of some cells, or they contradict each other.");
             }
-            if (status == EGrasStatus.InconsistentBlocks)
+            if (info.status == EGrasStatus.InconsistentBlocks)
             {
-                new Error("Optimization " + period + " (" + o.type + ") failed on " + ni + "x" + nj + " cells" + sExtra + ": " + blockProblems);
+                new Error("Optimization " + period + " (" + o.type + ") failed on " + ni + "x" + nj + " cells" + sExtra + ": " + info.blockProblems);
             }
-            if (iterations == -1) new Error("Optimization " + period + " (" + o.type + ") failed on " + ni + "x" + nj + " cells" + sExtra + " using " + o.rasGrasMaxIterations + " iteration" + G.S(o.rasGrasMaxIterations) + " with error " + error.ToString("G8") + " and error2 " + error2.ToString("G8") + " (largest gap in " + constraints[worst].name + ") in " + G.Seconds(t3));
-            G.Writeln2("Optimized " + period + " (" + o.type + ") " + ni + "x" + nj + " cells" + sExtra + " using " + iterations + " iteration" + G.S(iterations) + " with error " + error.ToString("G8") + " and error2 " + error2.ToString("G8") + " in " + G.Seconds(t3));
+            if (info.iterations == -1) new Error("Optimization " + period + " (" + o.type + ") failed on " + ni + "x" + nj + " cells" + sExtra + " using " + o.rasGrasMaxIterations + " iteration" + G.S(o.rasGrasMaxIterations) + " with error " + info.error.ToString("G8") + " and error2 " + info.error2.ToString("G8") + " (largest gap in " + constraints[info.worst].name + ") in " + G.Seconds(t3));
+            G.Writeln2("Optimized " + period + " (" + o.type + ") " + ni + "x" + nj + " cells" + sExtra + " using " + info.iterations + " iteration" + G.S(info.iterations) + " with error " + info.error.ToString("G8") + " and error2 " + info.error2.ToString("G8") + " in " + G.Seconds(t3));
             return xResult;
         }
 
@@ -960,20 +997,19 @@ namespace Gekko
         /// step from a small Newton solver instead, see GRASPreciseStep().
         /// exo (may be null): exogenized cells. For each, the part factor * x0 is held fixed, and only the rest is balanced.
         /// The constraints given are not changed: the fixed parts are subtracted from the targets in a working copy.
-        /// error2 and worst refer to the final cells (fixed parts included) and the constraints as given.
-        /// blockProblems: if status = InconsistentBlocks, a description of the blocks whose totals do not match (see
-        /// GRASCheckBlocks()), otherwise null. The check is done before iterating, and again if the run does not converge.
+        /// info: the outcome (iterations, errors, status, ...) and Newton statistics, see OptimizeGRASInfo. info.error2 and
+        /// info.worst refer to the final cells (fixed parts included) and the constraints as given. info.blockProblems: if
+        /// status = InconsistentBlocks, a description of the blocks whose totals do not match (see GRASCheckBlocks()). The
+        /// block check is done before iterating, and again if the run does not converge.
         /// weights (may be null): weighted cells, minimizing sum(weight * |a| * theta(x/a)). In each step a cell is scaled
         /// by exp(+/- size * lambda), with size = |coefficient| / weight (see GRASSize()).
         /// </summary>
-        static double[] OptimizeGRAS(double[] x0, List<OptimizeConstraint> constraints, List<OptimizeExo> exo, List<OptimizeWeight> weights, int iterMin, int iterMax, double tol, out int iterations, out double error, out double error2, out int worst, out EGrasStatus status, out string blockProblems)
+        static double[] OptimizeGRAS(double[] x0, List<OptimizeConstraint> constraints, List<OptimizeExo> exo, List<OptimizeWeight> weights, int iterMin, int iterMax, double tol, out OptimizeGRASInfo info)
         {
             //
             // This is the 'real' generic GRAS algorithm.
             //
-            iterations = -1; //signals failure
-            worst = -1;
-            status = EGrasStatus.Ok;
+            info = new OptimizeGRASInfo(); //iterations = -1 (failure) until converged, status = Ok
             double[] x = (double[])x0.Clone();
 
             //Weights per cell (cellWeights[k] = 1 if not given). Stays null if no weights are given, which is the same as all weights = 1.
@@ -1045,37 +1081,37 @@ namespace Gekko
             }
 
             //Blocks whose totals do not match, seen already in the start values: no point in iterating
-            blockProblems = GRASCheckBlocks(x, work, tol);
-            if (blockProblems != null) status = EGrasStatus.InconsistentBlocks;
+            info.blockProblems = GRASCheckBlocks(x, work, tol);
+            if (info.blockProblems != null) info.status = EGrasStatus.InconsistentBlocks;
 
-            error = double.NaN;
-            for (int iter = 0; status == EGrasStatus.Ok && iter < iterMax; iter++)
+            for (int iter = 0; info.status == EGrasStatus.Ok && iter < iterMax; iter++)
             {
-                error = 0d;
+                double error = 0d;
                 for (int c = 0; c < work.Count; c++)
                 {
-                    double gap = GRASScaleConstraint(x, work[c], cellWeights, tol, out status);
-                    if (status != EGrasStatus.Ok)
+                    double gap = GRASScaleConstraint(x, work[c], cellWeights, tol, info);
+                    if (info.status != EGrasStatus.Ok)
                     {
-                        worst = c;
+                        info.worst = c;
                         break;
                     }
                     error = Math.Max(error, Math.Abs(gap));
                 }
-                if (status != EGrasStatus.Ok) break; //no point in going on
+                info.error = error;
+                if (info.status != EGrasStatus.Ok) break; //no point in going on
                 if (error < tol && iter >= iterMin)
                 {
-                    iterations = iter + 1;
+                    info.iterations = iter + 1;
                     break;
                 }
             }
 
-            if (iterations == -1 && status == EGrasStatus.Ok)
+            if (info.iterations == -1 && info.status == EGrasStatus.Ok)
             {
                 //Not converged: check the blocks again with the current cells, where rows/cols with a zero target may have been
                 //set to 0 during the run, which can split a block into smaller blocks whose totals do not match
-                blockProblems = GRASCheckBlocks(x, work, tol);
-                if (blockProblems != null) status = EGrasStatus.InconsistentBlocks;
+                info.blockProblems = GRASCheckBlocks(x, work, tol);
+                if (info.blockProblems != null) info.status = EGrasStatus.InconsistentBlocks;
             }
 
             if (fixedPart != null)
@@ -1083,18 +1119,18 @@ namespace Gekko
                 for (int k = 0; k < x.Length; k++) x[k] += fixedPart[k]; //add the fixed parts back
             }
 
-            error2 = 0d;
+            info.error2 = 0d;
             int largest = 0;
             for (int c = 0; c < constraints.Count; c++)
             {
                 double gap = Math.Abs(GRASSum(x, constraints[c]) - constraints[c].target);
-                if (gap > error2)
+                if (gap > info.error2)
                 {
-                    error2 = gap;
+                    info.error2 = gap;
                     largest = c;
                 }
             }
-            if (status == EGrasStatus.Ok || status == EGrasStatus.InconsistentBlocks) worst = largest;
+            if (info.status == EGrasStatus.Ok || info.status == EGrasStatus.InconsistentBlocks) info.worst = largest;
             return x;
         }
 
@@ -1194,13 +1230,14 @@ namespace Gekko
 
         /// <summary>
         /// One GRAS step for one constraint (cells are scaled in place). Returns the gap (sum - target) before the step.
+        /// Sets info.status (Ok if the step went well), and updates the Newton statistics in info if Newton is used.
         /// status = Infeasible if the constraint has no terms with the same sign as the target: since signs never change
         /// and zeros stay zero, such a constraint can never be met. status = Diverged if the sum is infinite or NaN (overflow).
         /// The step is done in the orientation where the target is >= 0 ('same' = terms with the target's sign). So if the signs
         /// of all cells and targets are flipped, exactly the same numbers are computed, and the result is exactly the same with
         /// signs flipped. (This only relies on rounding being symmetric around 0, which it is in IEEE double arithmetic.)
         /// </summary>
-        private static double GRASScaleConstraint(double[] x, OptimizeConstraint constraint, double[] w, double tol, out EGrasStatus status)
+        private static double GRASScaleConstraint(double[] x, OptimizeConstraint constraint, double[] w, double tol, OptimizeGRASInfo info)
         {
             double positiveSum = 0d; //sum of positive terms (coefficient * cell)
             double negativeSum = 0d; //sum of abs(negative terms)
@@ -1211,15 +1248,15 @@ namespace Gekko
                 else negativeSum -= term;
             }
             double gap = positiveSum - negativeSum - constraint.target;
-            status = EGrasStatus.Ok;
+            info.status = EGrasStatus.Ok;
             if (G.IsNumericalError(gap))
             {
-                status = EGrasStatus.Diverged; //some cells have overflowed
+                info.status = EGrasStatus.Diverged; //some cells have overflowed
                 return gap;
             }
             if ((positiveSum == 0d && constraint.target > tol) || (negativeSum == 0d && constraint.target < -tol))
             {
-                status = EGrasStatus.Infeasible;
+                info.status = EGrasStatus.Infeasible;
                 return gap;
             }
             if (positiveSum + negativeSum == 0d) return gap; //nothing to scale
@@ -1235,7 +1272,7 @@ namespace Gekko
                 //The cells' sizes (|coefficient| / weight) are not all the same, so the closed-form factor f is not the exact
                 //step. For row/col sums without weights this is never the case (all sizes are 1), so the closed form below
                 //is used. (f = 0 or f = infinity just sets cells to 0, which is the same whatever the coefficients and weights.)
-                OptimizePreciseEntropy.GRASPreciseStep(x, constraint, w, flip, Math.Abs(constraint.target), f, tol);
+                OptimizePreciseEntropy.GRASPreciseStep(x, constraint, w, flip, Math.Abs(constraint.target), f, tol, info);
                 return gap;
             }
 
@@ -1473,8 +1510,9 @@ namespace Gekko
         /// lambda is found by a safeguarded Newton method, so that |sum - target| &lt; tol. target is abs(target), and flip
         /// tells whether the terms must be sign-flipped to match that orientation (as in GRASScaleConstraint()).
         /// f is the closed-form GRAS factor (0 &lt; f &lt; infinity), used for the starting guess.
+        /// The number of Newton steps is added to the statistics in info.
         /// </summary>
-        public static void GRASPreciseStep(double[] x, OptimizeConstraint constraint, double[] w, bool flip, double target, double f, double tol)
+        public static void GRASPreciseStep(double[] x, OptimizeConstraint constraint, double[] w, bool flip, double target, double f, double tol, OptimizeGRASInfo info)
         {
             //TTH: This actually seems robust. Analytical derivatives are used, there are bounds, bisection may be used.
             const int maxNewtonIterations = 100;
@@ -1499,13 +1537,19 @@ namespace Gekko
             //would leave the bracket, we bisect instead.
             double lo = double.NegativeInfinity;
             double hi = double.PositiveInfinity;
+            int steps = 0; //Newton steps taken (bisection steps included)
+            bool solved = false;
             for (int i = 0; i < maxNewtonIterations; i++)
             {
                 double sum; double derivative;
                 GRASPreciseSum(x, constraint, w, flip, lambda, out sum, out derivative);
                 double h = sum - target;
                 if (double.IsNaN(h)) break; //the cells are NaN already: give up here (the outer loop reports it as diverged)
-                if (Math.Abs(h) < tol) break; //solved within the global tolerance
+                if (Math.Abs(h) < tol)
+                {
+                    solved = true; //solved within the global tolerance
+                    break;
+                }
                 if (h < 0d) lo = lambda;
                 else hi = lambda;
                 double step = -h / derivative;
@@ -1515,7 +1559,14 @@ namespace Gekko
                 double next = lambda + step;
                 if (!(next > lo && next < hi)) next = 0.5d * (lo + hi);
                 lambda = next;
+                steps++;
             }
+
+            //Statistics. Not solving within tol is not an error in itself: the outer GRAS loop just takes another pass.
+            info.newtonSolves++;
+            info.newtonSteps += steps;
+            info.newtonMaxSteps = Math.Max(info.newtonMaxSteps, steps);
+            if (!solved) info.newtonUnsolved++;
 
             for (int n = 0; n < constraint.cells.Count; n++)
             {
