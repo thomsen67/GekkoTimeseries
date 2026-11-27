@@ -26509,12 +26509,17 @@ print(df2)
                             I("#constraints2 = (  (  ('a','a'), -10  ),  );");
                         }
                         I("#exo = (  ('a','a'),  );");
+                        I("#exo0 = (  ('a','a', 0.00),  );"); //0% fixed, same as no #exo
+                        I("#exo1 = (  ('a','a', 1.00),  );"); //100% fixed, same as normal #exo
                         I("#weights = (('b','b',2), ('c','c',0.5));");
+                        I("#weights2a = (  ('a','a',1),  );");
+                        I("#weights2b = (  ('a','a', 2),  );");
+                        I("#weights2c = (  ('a','a', 100000),  );"); //100_000 is just about enough to meet the criteria: 10_000 will not do.
 
                         // =======================================================
                         // io0a: No restrictions, different algorithms
                         // =======================================================
-
+                        // 
                         I("io0a_ras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'ras'));");
                         if (sign == 1) Helper_Negate("io0a_ras");
                         I("prt <n> io0a_ras;");
@@ -26551,7 +26556,7 @@ print(df2)
                         // io0b: Constraints, different algorithms
                         // =======================================================
                         
-                        I("io0b_gras = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints1, %type = 'gras', %preciseCond = 'yes'));");
+                        I("io0b_gras = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints1, %type = 'gras'));");
                         if (sign == 1) Helper_Negate("io0b_gras");
                         I("prt <n> io0b_gras;");
 
@@ -26573,16 +26578,14 @@ print(df2)
                         // io0c: Exogenization (possibly with weights), different algorithms
                         // =======================================================
 
-                        //Only testing special cases
-                        I("#exow0 = (  ('a','a', 0.00),  );"); //0% fixed, same as no #exo
-                        I("io0c_rasw0 = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exow0, %type = 'ras'));");
-                        if (sign == 1) Helper_Negate("io0c_rasw0");
-                        I("prt <n> io0c_rasw0;");
+                        //Only testing special cases                        
+                        I("io0c_rasexo0 = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exo0, %type = 'ras'));");
+                        if (sign == 1) Helper_Negate("io0c_rasexo0");
+                        I("prt <n> io0c_rasexo0;");                        
                         
-                        I("#exow1 = (  ('a','a', 1.00),  );"); //100% fixed, same as normal #exo
-                        I("io0c_rasw1 = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exow1, %type = 'ras'));");
-                        if (sign == 1) Helper_Negate("io0c_rasw1");
-                        I("prt <n> io0c_rasw1;");
+                        I("io0c_rasexo1 = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exo1, %type = 'ras'));");
+                        if (sign == 1) Helper_Negate("io0c_rasexo1");
+                        I("prt <n> io0c_rasexo1;");
 
                         I("io0c_ras = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exo, %type = 'ras'));");
                         if (sign == 1) Helper_Negate("io0c_ras");
@@ -26600,7 +26603,7 @@ print(df2)
                         // io0d: Exogenization and constraints --> [a,a] exogenized to 10, and [a,b] is then the same, and also 3*[b,d] + 2*[c,d] = 12
                         // =======================================================
 
-                        I("io0d_gras = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints1, #exo = #exo, %type = 'gras', %preciseCond = 'yes'));");
+                        I("io0d_gras = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints1, #exo = #exo, %type = 'gras'));");
                         if (sign == 1) Helper_Negate("io0d_gras");
                         I("prt <n> io0d_gras;");
 
@@ -26612,13 +26615,37 @@ print(df2)
                         // io0e: Exogenization, constraints, weights
                         // =======================================================
 
-                        I("io0e_gras = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints1, #exo = #exo, #weights = #weights, %type = 'gras', %preciseCond = 'yes'));");
+                        I("io0e_gras = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints1, #exo = #exo, #weights = #weights, %type = 'gras'));");
                         if (sign == 1) Helper_Negate("io0e_gras");
                         I("prt <n> io0e_gras;");
 
                         I("io0e_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints1, #exo = #exo, #weights = #weights, %type = 'entropy'));");
                         if (sign == 1) Helper_Negate("io0e_entropy");
                         I("prt <n> io0e_entropy;");
+
+                        // =======================================================
+                        // io0f: Weights, including 1 and infinity
+                        // =======================================================
+
+                        I("io0f_grasw1 = balance(io, rowsum, colsum, #rownames, #colnames, (#weights = #weights2a, %type = 'gras'));");
+                        if (sign == 1) Helper_Negate("io0f_grasw1");
+                        I("prt <n> io0f_grasw1;");
+
+                        I("io0f_entropyw1 = balance(io, rowsum, colsum, #rownames, #colnames, (#weights = #weights2a, %type = 'entropy'));");
+                        if (sign == 1) Helper_Negate("io0f_entropyw1");
+                        I("prt <n> io0f_entropyw1;");
+
+                        I("io0f_grasw2 = balance(io, rowsum, colsum, #rownames, #colnames, (#weights = #weights2b, %type = 'gras'));");
+                        if (sign == 1) Helper_Negate("io0f_grasw2");
+                        I("prt <n> io0f_grasw2;");
+
+                        I("io0f_entropyw2 = balance(io, rowsum, colsum, #rownames, #colnames, (#weights = #weights2b, %type = 'entropy'));");
+                        if (sign == 1) Helper_Negate("io0f_entropyw2");
+                        I("prt <n> io0f_entropyw2;");                        
+
+                        I("io0f_graswi = balance(io, rowsum, colsum, #rownames, #colnames, (#weights = #weights2c, %type = 'gras'));");
+                        if (sign == 1) Helper_Negate("io0f_graswi");
+                        I("prt <n> io0f_graswi;");
 
                     }
 
@@ -26652,10 +26679,10 @@ print(df2)
                         {
                             //Completely free
                             // -----------------------------------------------------------------------
-                            //io0a_ras == io0a_gras == io0c_rasw0 == io0a_entropy
+                            //io0a_ras == io0a_gras == io0c_rasexo0 == io0a_entropy
                             // -----------------------------------------------------------------------
                             Helper_CompareCells("io0a_ras", "io0a_entropy", deltaHere, rows, cols, t);
-                            Helper_CompareCells("io0a_ras", "io0c_rasw0", deltaHere, rows, cols, t);
+                            Helper_CompareCells("io0a_ras", "io0c_rasexo0", deltaHere, rows, cols, t);
                             Helper_CompareCells("io0a_ras", "io0a_gras", deltaHere, rows, cols, t);
 
                             // === linear constraints ===
@@ -26673,9 +26700,9 @@ print(df2)
 
                             // === a fixed cell ===
                             // -----------------------------------------------------------------------
-                            // io0c_ras == io0c_rasw1 == io0c_gras == io0c_entropy == io0b1_entropy
+                            // io0c_ras == io0c_rasexo1 == io0c_gras == io0c_entropy == io0b1_entropy
                             // -----------------------------------------------------------------------
-                            Helper_CompareCells("io0c_ras", "io0c_rasw1", deltaHere, rows, cols, t);
+                            Helper_CompareCells("io0c_ras", "io0c_rasexo1", deltaHere, rows, cols, t);
                             Helper_CompareCells("io0c_ras", "io0c_gras", deltaHere, rows, cols, t);
                             Helper_CompareCells("io0c_ras", "io0c_entropy", deltaHere, rows, cols, t);
                             Helper_CompareCells("io0c_ras", "io0b1_entropy", 5d * deltaHere, rows, cols, t);
@@ -26691,6 +26718,18 @@ print(df2)
                             // io0e_gras == io0e_entropy
                             // -----------------------------------------------------------------------
                             Helper_CompareCells("io0e_gras", "io0e_entropy", 5d * deltaHere, rows, cols, t);
+
+                            // === a cell with weight 1 ===
+                            // -----------------------------------------------------------------------
+                            // io0f_grasw1 == io0f_entropyw1 == "io0a_ras" (so same as completely free)
+                            // io0f_graswi == (io0f_entropywi not tested because of rounding) == "io0c_gras" (so same as exo [a,a]
+                            // -----------------------------------------------------------------------
+                            Helper_CompareCells("io0f_grasw1", "io0f_entropyw1", deltaHere, rows, cols, t);
+                            Helper_CompareCells("io0f_grasw1", "io0a_ras", deltaHere, rows, cols, t);
+                            // ---
+                            Helper_CompareCells("io0f_grasw2", "io0f_entropyw2", deltaHere, rows, cols, t);
+                            // ---                            
+                            Helper_CompareCells("io0f_graswi", "io0c_gras", deltaHere, rows, cols, t);
                         }
                         else if (ii == 1)
                         {
