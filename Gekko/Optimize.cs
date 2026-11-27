@@ -136,14 +136,24 @@ namespace Gekko
     }
 
     /// <summary>
+    /// Options for the generic OptimizeGRAS().
+    /// </summary>
+    public class OptimizeGRASOptions
+    {
+        public int iterMin = 0; //minimum number of passes over all constraints before convergence is accepted
+        public int iterMax = 10000; //maximum number of passes; if not converged by then, info.iterations = -1
+        public double tol = 0.0001d; //absolute tolerance for the gaps (sum - target) of all constraints
+    }
+
+    /// <summary>
     /// Outcome and statistics of a GRAS run (the generic OptimizeGRAS()). The object is created there and passed down to the
     /// step methods, which set the status and update the Newton counters.
     /// </summary>
     public class OptimizeGRASInfo
     {
-        public int iterations = -1; //passes over all constraints until convergence, -1 if not converged (signals failure)
-        public double error = double.NaN; //largest abs gap in the last pass (working constraints, measured before each step)
-        public double error2 = double.NaN; //largest abs gap after the run: final cells (fixed parts included), constraints as given
+        public int iterations = -1; //passes over all constraints until convergence (error2 < tol), -1 if not converged (signals failure)
+        public double error = double.NaN; //internal: largest abs gap in the last pass (working constraints, measured before each step). Only a cheap pre-test for convergence
+        public double error2 = double.NaN; //the real error, reported as 'error': largest abs gap of the final cells (fixed parts included) in the constraints as given
         public int worst = -1; //constraint that failed (Infeasible/Diverged), otherwise the one with the largest gap (error2)
         public EGrasStatus status = EGrasStatus.Ok;
         public string blockProblems = null; //if status = InconsistentBlocks: description of the blocks whose totals do not match
@@ -618,18 +628,18 @@ namespace Gekko
                 else if (rep.terminationtype == 2) s = "Relative step is no more than EpsX";
                 else if (rep.terminationtype == 4) s = "Gradient norm is no more than EpsG";
                 else if (rep.terminationtype == 5) s = "MaxIts steps was taken";
-                else if (rep.terminationtype == 7) s = "Stopping conditions are too stringent, further improvement is impossible";
+                else if (rep.terminationtype == 7) s = "Stringent stopping conditions, no further improvement";
 
                 //7 is probably bad...
                 if (rep.terminationtype == 1 || rep.terminationtype == 2 || rep.terminationtype == 4 || rep.terminationtype == 7)
                 {
-                    G.Writeln2("Optimized " + period + " (" + o.type + ") " + ni + "x" + nj + " cells" + sExtra + " using " + rep.iterationscount + " iteration" + G.S(rep.iterationscount) + " in " + G.Seconds(t2) + ", termination type " + rep.terminationtype + ".");
+                    G.Writeln2("Optimized " + period + " (" + o.type + ") " + ni + "x" + nj + " cells" + sExtra + " using " + rep.iterationscount + " iteration" + G.S(rep.iterationscount) + " in " + G.Seconds(t2) + ", termination type '" + s + "'.");
                 }
                 else
                 {
                     string s2 = null;
                     if (s != null) s2 = "Solver message: " + s;
-                    new Error("Optimization " + period + " (" + o.type + ") failed on " + ni + "x" + nj + " cells" + sExtra + " using " + rep.iterationscount + " iteration" + G.S(rep.iterationscount) + " in " + G.Seconds(t2) + ". " + s2 + ". Termination type " + rep.terminationtype + ".");
+                    new Error("Optimization " + period + " (" + o.type + ") failed on " + ni + "x" + nj + " cells" + sExtra + " using " + rep.iterationscount + " iteration" + G.S(rep.iterationscount) + " in " + G.Seconds(t2) + ". " + s2 + ". Termination type '" + s + "'.");
                 }
 
                 xResult = new double[ni, nj];
@@ -893,8 +903,12 @@ namespace Gekko
             int nWeights = weights.Count(w => w.weight != 1d);
 
             DateTime t3 = DateTime.Now;
+            OptimizeGRASOptions options = new OptimizeGRASOptions();
+            options.iterMin = o.rasGrasMinIterations - 1;
+            options.iterMax = o.rasGrasMaxIterations - 1;
+            options.tol = o.toleranceAbsolute;
             OptimizeGRASInfo info;
-            double[] xResult = OptimizeGRAS(x, constraints, exo, weights, o.rasGrasMinIterations - 1, o.rasGrasMaxIterations - 1, o.toleranceAbsolute, out info);
+            double[] xResult = OptimizeGRAS(x, constraints, exo, weights, options, out info);
             string sExtra = null;
             if (nExtraConstraints > 0) sExtra += " with " + nExtraConstraints + " constraint" + G.S(nExtraConstraints);
             if (nExo > 0) sExtra += (sExtra == null ? " with " : " and ") + nExo + " exogenization" + G.S(nExo) + (nExoPartial > 0 ? " (" + nExoPartial + " partial)" : "");
@@ -913,8 +927,8 @@ namespace Gekko
             {
                 new Error("Optimization " + period + " (" + o.type + ") failed on " + ni + "x" + nj + " cells" + sExtra + ": " + info.blockProblems);
             }
-            if (info.iterations == -1) new Error("Optimization " + period + " (" + o.type + ") failed on " + ni + "x" + nj + " cells" + sExtra + " using " + o.rasGrasMaxIterations + " iteration" + G.S(o.rasGrasMaxIterations) + " with error " + info.error.ToString("G8") + " and error2 " + info.error2.ToString("G8") + " (largest gap in " + constraints[info.worst].name + ") in " + G.Seconds(t3));
-            G.Writeln2("Optimized " + period + " (" + o.type + ") " + ni + "x" + nj + " cells" + sExtra + " using " + info.iterations + " iteration" + G.S(info.iterations) + " with error " + info.error.ToString("G8") + " and error2 " + info.error2.ToString("G8") + " in " + G.Seconds(t3));
+            if (info.iterations == -1) new Error("Optimization " + period + " (" + o.type + ") failed on " + ni + "x" + nj + " cells" + sExtra + " using " + o.rasGrasMaxIterations + " iteration" + G.S(o.rasGrasMaxIterations) + " with error " + info.error2.ToString("G8") + " (largest gap in " + constraints[info.worst].name + ") in " + G.Seconds(t3));
+            G.Writeln2("Optimized " + period + " (" + o.type + ") " + ni + "x" + nj + " cells" + sExtra + " using " + info.iterations + " iteration" + G.S(info.iterations) + " with error " + info.error2.ToString("G8") + " in " + G.Seconds(t3));
             return xResult;
         }
 
@@ -998,13 +1012,16 @@ namespace Gekko
         /// exo (may be null): exogenized cells. For each, the part factor * x0 is held fixed, and only the rest is balanced.
         /// The constraints given are not changed: the fixed parts are subtracted from the targets in a working copy.
         /// info: the outcome (iterations, errors, status, ...) and Newton statistics, see OptimizeGRASInfo. info.error2 and
-        /// info.worst refer to the final cells (fixed parts included) and the constraints as given. info.blockProblems: if
+        /// info.worst refer to the final cells (fixed parts included) and the constraints as given.
+        /// options: iterMin, iterMax and tol, see OptimizeGRASOptions.
+        /// Convergence: info.error2 &lt; tol. As a cheap pre-test, info.error (the gaps seen during the pass, before each step)
+        /// must be &lt; tol first; only then is error2 computed (one extra sweep over the constraints). info.blockProblems: if
         /// status = InconsistentBlocks, a description of the blocks whose totals do not match (see GRASCheckBlocks()). The
         /// block check is done before iterating, and again if the run does not converge.
         /// weights (may be null): weighted cells, minimizing sum(weight * |a| * theta(x/a)). In each step a cell is scaled
         /// by exp(+/- size * lambda), with size = |coefficient| / weight (see GRASSize()).
         /// </summary>
-        static double[] OptimizeGRAS(double[] x0, List<OptimizeConstraint> constraints, List<OptimizeExo> exo, List<OptimizeWeight> weights, int iterMin, int iterMax, double tol, out OptimizeGRASInfo info)
+        static double[] OptimizeGRAS(double[] x0, List<OptimizeConstraint> constraints, List<OptimizeExo> exo, List<OptimizeWeight> weights, OptimizeGRASOptions options, out OptimizeGRASInfo info)
         {
             //
             // This is the 'real' generic GRAS algorithm.
@@ -1081,15 +1098,15 @@ namespace Gekko
             }
 
             //Blocks whose totals do not match, seen already in the start values: no point in iterating
-            info.blockProblems = GRASCheckBlocks(x, work, tol);
+            info.blockProblems = GRASCheckBlocks(x, work, options);
             if (info.blockProblems != null) info.status = EGrasStatus.InconsistentBlocks;
 
-            for (int iter = 0; info.status == EGrasStatus.Ok && iter < iterMax; iter++)
+            for (int iter = 0; info.status == EGrasStatus.Ok && iter < options.iterMax; iter++)
             {
                 double error = 0d;
                 for (int c = 0; c < work.Count; c++)
                 {
-                    double gap = GRASScaleConstraint(x, work[c], cellWeights, tol, info);
+                    double gap = GRASScaleConstraint(x, work[c], cellWeights, options, info);
                     if (info.status != EGrasStatus.Ok)
                     {
                         info.worst = c;
@@ -1099,10 +1116,18 @@ namespace Gekko
                 }
                 info.error = error;
                 if (info.status != EGrasStatus.Ok) break; //no point in going on
-                if (error < tol && iter >= iterMin)
+                if (error < options.tol && iter >= options.iterMin)
                 {
-                    info.iterations = iter + 1;
-                    break;
+                    //The cheap test passed (gaps seen during the pass, before each step). Now the real test: the gaps after the
+                    //pass, in the constraints as given, with the fixed parts included. This gives exactly the same numbers as
+                    //error2 computed below, after the fixed parts are added back.
+                    int largestNow;
+                    info.error2 = GRASMaxGap(x, fixedPart, constraints, out largestNow);
+                    if (info.error2 < options.tol)
+                    {
+                        info.iterations = iter + 1;
+                        break;
+                    }
                 }
             }
 
@@ -1110,7 +1135,7 @@ namespace Gekko
             {
                 //Not converged: check the blocks again with the current cells, where rows/cols with a zero target may have been
                 //set to 0 during the run, which can split a block into smaller blocks whose totals do not match
-                info.blockProblems = GRASCheckBlocks(x, work, tol);
+                info.blockProblems = GRASCheckBlocks(x, work, options);
                 if (info.blockProblems != null) info.status = EGrasStatus.InconsistentBlocks;
             }
 
@@ -1119,17 +1144,8 @@ namespace Gekko
                 for (int k = 0; k < x.Length; k++) x[k] += fixedPart[k]; //add the fixed parts back
             }
 
-            info.error2 = 0d;
-            int largest = 0;
-            for (int c = 0; c < constraints.Count; c++)
-            {
-                double gap = Math.Abs(GRASSum(x, constraints[c]) - constraints[c].target);
-                if (gap > info.error2)
-                {
-                    info.error2 = gap;
-                    largest = c;
-                }
-            }
+            int largest;
+            info.error2 = GRASMaxGap(x, null, constraints, out largest); //fixed parts are included in x now
             if (info.status == EGrasStatus.Ok || info.status == EGrasStatus.InconsistentBlocks) info.worst = largest;
             return x;
         }
@@ -1144,8 +1160,9 @@ namespace Gekko
         /// A block is reported if its dimension sums differ by more than tol times its number of sum constraints (each of
         /// them is only met within tol). Returns a description of the inconsistent blocks, or null if there are none.
         /// </summary>
-        private static string GRASCheckBlocks(double[] x, List<OptimizeConstraint> constraints, double tol)
+        private static string GRASCheckBlocks(double[] x, List<OptimizeConstraint> constraints, OptimizeGRASOptions options)
         {
+            double tol = options.tol;
             int n = constraints.Count;
             int[] parent = new int[n];
             for (int c = 0; c < n; c++) parent[c] = c;
@@ -1237,8 +1254,9 @@ namespace Gekko
         /// of all cells and targets are flipped, exactly the same numbers are computed, and the result is exactly the same with
         /// signs flipped. (This only relies on rounding being symmetric around 0, which it is in IEEE double arithmetic.)
         /// </summary>
-        private static double GRASScaleConstraint(double[] x, OptimizeConstraint constraint, double[] w, double tol, OptimizeGRASInfo info)
+        private static double GRASScaleConstraint(double[] x, OptimizeConstraint constraint, double[] w, OptimizeGRASOptions options, OptimizeGRASInfo info)
         {
+            double tol = options.tol;
             double positiveSum = 0d; //sum of positive terms (coefficient * cell)
             double negativeSum = 0d; //sum of abs(negative terms)
             for (int n = 0; n < constraint.cells.Count; n++)
@@ -1272,7 +1290,7 @@ namespace Gekko
                 //The cells' sizes (|coefficient| / weight) are not all the same, so the closed-form factor f is not the exact
                 //step. For row/col sums without weights this is never the case (all sizes are 1), so the closed form below
                 //is used. (f = 0 or f = infinity just sets cells to 0, which is the same whatever the coefficients and weights.)
-                OptimizePreciseEntropy.GRASPreciseStep(x, constraint, w, flip, Math.Abs(constraint.target), f, tol, info);
+                OptimizePreciseEntropy.GRASPreciseStep(x, constraint, w, flip, Math.Abs(constraint.target), f, options, info);
                 return gap;
             }
 
@@ -1316,6 +1334,35 @@ namespace Gekko
             double sum = 0d;
             for (int n = 0; n < constraint.cells.Count; n++) sum += constraint.coefficients[n] * x[constraint.cells[n]];
             return sum;
+        }
+
+        /// <summary>
+        /// Largest abs gap (sum - target) over the constraints, for the cells x + fixedPart (fixedPart may be null).
+        /// largest: the constraint with that gap.
+        /// </summary>
+        private static double GRASMaxGap(double[] x, double[] fixedPart, List<OptimizeConstraint> constraints, out int largest)
+        {
+            double max = 0d;
+            largest = 0;
+            for (int c = 0; c < constraints.Count; c++)
+            {
+                OptimizeConstraint constraint = constraints[c];
+                double sum = 0d;
+                for (int n = 0; n < constraint.cells.Count; n++)
+                {
+                    int k = constraint.cells[n];
+                    double v = fixedPart == null ? x[k] : x[k] + fixedPart[k]; //the same as after adding the fixed parts back
+                    sum += constraint.coefficients[n] * v;
+                }
+                double gap = Math.Abs(sum - constraint.target);
+                if (gap > max || G.IsNumericalError(gap))
+                {
+                    max = gap;
+                    largest = c;
+                    if (G.IsNumericalError(gap)) break; //NaN or infinite: that is the answer
+                }
+            }
+            return max;
         }
 
         public static double Theta(double x)
@@ -1507,13 +1554,14 @@ namespace Gekko
 
         /// <summary>
         /// Exact minimum entropy step for one constraint whose cells have different sizes (cells are scaled in place).
-        /// lambda is found by a safeguarded Newton method, so that |sum - target| &lt; tol. target is abs(target), and flip
+        /// lambda is found by a safeguarded Newton method, so that |sum - target| &lt; options.tol. target is abs(target), and flip
         /// tells whether the terms must be sign-flipped to match that orientation (as in GRASScaleConstraint()).
         /// f is the closed-form GRAS factor (0 &lt; f &lt; infinity), used for the starting guess.
         /// The number of Newton steps is added to the statistics in info.
         /// </summary>
-        public static void GRASPreciseStep(double[] x, OptimizeConstraint constraint, double[] w, bool flip, double target, double f, double tol, OptimizeGRASInfo info)
+        public static void GRASPreciseStep(double[] x, OptimizeConstraint constraint, double[] w, bool flip, double target, double f, OptimizeGRASOptions options, OptimizeGRASInfo info)
         {
+            double tol = options.tol;
             //TTH: This actually seems robust. Analytical derivatives are used, there are bounds, bisection may be used.
             const int maxNewtonIterations = 100;
             //Starting guess: lambda as if all cells had their average size (weighted by abs(term)), so that the
