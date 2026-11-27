@@ -26545,14 +26545,14 @@ print(df2)
                         I("io0a_distrel = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'distrel'));");
                         if (sign == 1) Helper_Negate("io0a_distrel");
                         I("prt <n> io0a_distrel;");
-                        
+
                         // =======================================================
                         // io0b: Constraints, different algorithms
                         // =======================================================
-                        
+
                         I("io0b_gras = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints1, %type = 'gras'));");
                         if (sign == 1) Helper_Negate("io0b_gras");
-                        I("prt <n> io0b_gras;");                        
+                        I("prt <n> io0b_gras;");
 
                         I("io0b_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints1, %type = 'entropy'));");
                         if (sign == 1) Helper_Negate("io0b_entropy");
@@ -26634,7 +26634,7 @@ print(df2)
 
                         I("io0f_entropyw2 = balance(io, rowsum, colsum, #rownames, #colnames, (#weights = #weights2b, %type = 'entropy'));");
                         if (sign == 1) Helper_Negate("io0f_entropyw2");
-                        I("prt <n> io0f_entropyw2;");                        
+                        I("prt <n> io0f_entropyw2;");
 
                         I("io0f_graswi = balance(io, rowsum, colsum, #rownames, #colnames, (#weights = #weights2c, %type = 'gras'));");
                         if (sign == 1) Helper_Negate("io0f_graswi");
@@ -26713,6 +26713,8 @@ print(df2)
                             // -----------------------------------------------------------------------
                             Helper_CompareCells("io0e_gras", "io0e_entropy", 5d * deltaHere, rows, cols, t);
                             Helper_CompareCells2(deltaHere, sum, t, "io0e_gras");
+                            //The same problem as io0e_gras, but via csv files and the generic OptimizeGRAS(): should give exactly the same
+                            Helper_GrasViaCsv(rows, cols, t, sign, sum);
 
                             // === a cell with weight 1 ===
                             // -----------------------------------------------------------------------
@@ -26720,8 +26722,10 @@ print(df2)
                             // io0f_graswi == (io0f_entropywi not tested because of rounding) == "io0c_gras" (so same as exo [a,a]
                             // -----------------------------------------------------------------------
                             Helper_CompareCells("io0f_grasw1", "io0f_entropyw1", deltaHere, rows, cols, t);
-                            Helper_CompareCells("io0f_grasw1", "io0a_ras", deltaHere, rows, cols, t);                            
-                            Helper_CompareCells("io0f_grasw2", "io0f_entropyw2", deltaHere, rows, cols, t);                            
+                            Helper_CompareCells("io0f_grasw1", "io0a_ras", deltaHere, rows, cols, t);
+                            // ---
+                            Helper_CompareCells("io0f_grasw2", "io0f_entropyw2", deltaHere, rows, cols, t);
+                            // ---                            
                             Helper_CompareCells("io0f_graswi", "io0c_gras", deltaHere, rows, cols, t);
                         }
                         else if (ii == 1)
@@ -26781,6 +26785,76 @@ print(df2)
                 }
             }
         }
+
+        /// <summary>
+        /// The same problem as io0e_gras (#constraints1, #exo and #weights), but via csv files and the generic OptimizeGRAS():
+        /// writes the csv files from the Gekko data (io, rowsum, colsum), reads them and solves (OptimizeGRASCsv.Run()), writes
+        /// the result as a csv file, reads that back with line.Split(';'), and compares with io0e_gras. The constraints are in
+        /// the same order as in balance() (col sums first), so the numbers should be identical, not just close.
+        /// The files are left in the temp folder, for inspection.
+        /// </summary>
+        private static void Helper_GrasViaCsv(List<string> rows, List<string> cols, GekkoTime t, int sign, double sum)
+        {
+            System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
+            string folder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "GekkoTest_GrasCsv");
+            System.IO.Directory.CreateDirectory(folder);
+            string cellsFile = System.IO.Path.Combine(folder, "cells.csv");
+            string sumsFile = System.IO.Path.Combine(folder, "sums.csv");
+            string constraintsFile = System.IO.Path.Combine(folder, "constraints.csv");
+            string targetsFile = System.IO.Path.Combine(folder, "constraint_targets.csv");
+            string resultFile = System.IO.Path.Combine(folder, "result.csv");
+
+            Func<string, string> get = name => (O.GetIVariableFromString(name, ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t).ToString("G17", inv);
+
+            // ---- cells: the same as io, with #weights = (('b','b',2), ('c','c',0.5)) and #exo = (('a','a'),) as columns ----
+            Dictionary<string, string> weight = new Dictionary<string, string>() { { "b;b", "2" }, { "c;c", "0.5" } };
+            Dictionary<string, string> exo = new Dictionary<string, string>() { { "a;a", "1" } };
+            List<string> lines = new List<string>() { "row;col;value;weight;exo" };
+            foreach (string r in rows)
+            {
+                foreach (string c in cols)
+                {
+                    string key = r + ";" + c;
+                    string w; weight.TryGetValue(key, out w); //null --> empty field = weight 1
+                    string e; exo.TryGetValue(key, out e); //null --> empty field = not exogenized
+                    lines.Add(key + ";" + get("io[" + r + "," + c + "]") + ";" + w + ";" + e);
+                }
+            }
+            System.IO.File.WriteAllLines(cellsFile, lines);
+
+            // ---- sums: col sums first, as in balance() ----
+            lines = new List<string>() { "dim;element;target" };
+            foreach (string c in cols) lines.Add("col;" + c + ";" + get("colsum[" + c + "]"));
+            foreach (string r in rows) lines.Add("row;" + r + ";" + get("rowsum[" + r + "]"));
+            System.IO.File.WriteAllLines(sumsFile, lines);
+
+            // ---- #constraints1: -[a,a] + [a,b] = 0 and 3*[b,d] + 2*[c,d] = 12 (-12 if signs are flipped) ----
+            System.IO.File.WriteAllLines(constraintsFile, new string[] { "constraint;row;col;coef", "c1;a;a;-1", "c1;a;b;1", "c2;b;d;3", "c2;c;d;2" });
+            System.IO.File.WriteAllLines(targetsFile, new string[] { "constraint;target", "c1;0", "c2;" + ((sign == 0 ? 2d : -2d) * sum).ToString("G17", inv) });
+
+            // ---- solve, and write the result ----
+            OptimizeGRASOptions options = new OptimizeGRASOptions(); //tol = 0.0001 as the default in balance()
+            OptimizeGRASInfo info = OptimizeGRASCsv.Run(cellsFile, sumsFile, constraintsFile, targetsFile, resultFile, options);
+            Assert.AreEqual(EGrasStatus.Ok, info.status);
+            Assert.IsTrue(info.iterations > 0);
+            Assert.IsTrue(info.error2 < options.tol);
+            Assert.IsTrue(info.newtonSolves > 0); //the weights and 3*[b,d] + 2*[c,d] need Newton steps
+
+            // ---- read the result back, and compare with io0e_gras ----
+            string[] result = System.IO.File.ReadAllLines(resultFile);
+            Assert.AreEqual("row;col;value;weight;exo", result[0]);
+            Assert.AreEqual(1 + rows.Count * cols.Count, result.Length);
+            double flip = sign == 0 ? 1d : -1d; //io0e_gras has already been sign-flipped back, the csv result has not
+            for (int i = 1; i < result.Length; i++)
+            {
+                string[] fields = result[i].Split(';');
+                Assert.AreEqual(5, fields.Length);
+                double fromCsv = flip * double.Parse(fields[2], inv);
+                double fromBalance = (O.GetIVariableFromString("io0e_gras[" + fields[0] + "," + fields[1] + "]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t);
+                Assert.AreEqual(fromBalance, fromCsv, 1e-10); //same algorithm, same numbers, same order: should be identical
+            }
+        }
+
 
         private static void Helper_CompareCells2(double deltaHere, double sum, GekkoTime t, string s)
         {
