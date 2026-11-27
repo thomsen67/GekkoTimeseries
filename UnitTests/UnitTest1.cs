@@ -26720,10 +26720,8 @@ print(df2)
                             // io0f_graswi == (io0f_entropywi not tested because of rounding) == "io0c_gras" (so same as exo [a,a]
                             // -----------------------------------------------------------------------
                             Helper_CompareCells("io0f_grasw1", "io0f_entropyw1", deltaHere, rows, cols, t);
-                            Helper_CompareCells("io0f_grasw1", "io0a_ras", deltaHere, rows, cols, t);
-                            // ---
-                            Helper_CompareCells("io0f_grasw2", "io0f_entropyw2", deltaHere, rows, cols, t);
-                            // ---                            
+                            Helper_CompareCells("io0f_grasw1", "io0a_ras", deltaHere, rows, cols, t);                            
+                            Helper_CompareCells("io0f_grasw2", "io0f_entropyw2", deltaHere, rows, cols, t);                            
                             Helper_CompareCells("io0f_graswi", "io0c_gras", deltaHere, rows, cols, t);
                         }
                         else if (ii == 1)
