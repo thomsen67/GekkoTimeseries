@@ -1648,48 +1648,52 @@ namespace Gekko
     /// </summary>
     public class OptimizeGRASProblem
     {
-        public List<string> dimNames = new List<string>(); //the key columns of the cells file, e.g. {"row", "col"}. The position is the dim of the sum constraints (0, 1, ...)
+        public List<string> dimNames = new List<string>(); //the key columns of input1.csv, e.g. {"dim1", "dim2"}. The position is the dim of the sum constraints (0, 1, ...)
         public List<string[]> keys = new List<string[]>(); //per cell: its element in each dimension
         public Dictionary<string, int> index = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase); //key (elements joined with ';') --> cell number
         public double[] x0 = null; //start values, one per cell
         public double[] exo = null; //exo factor per cell (0 = not exogenized), null if none
         public double[] weights = null; //weight per cell (1 = default), null if none
-        public List<OptimizeConstraint> constraints = new List<OptimizeConstraint>(); //sum constraints (in the order of the sums file), then the extra constraints
+        public List<OptimizeConstraint> constraints = new List<OptimizeConstraint>(); //sum constraints (in the order of input2.csv), then the extra constraints (constraints1.csv)
     }
 
     /// <summary>
-    /// Csv interface (long format) to the generic GRAS algorithm, Optimize.OptimizeGRAS(). Fields are separated by ';', the
-    /// first line of each file is a header, and numbers use '.' as decimal separator. Names are case-insensitive.
-    /// cells file: one line per existing cell, with one key column per dimension (any names, for instance row;col), a 'value'
-    ///   column, and optionally 'weight' (empty = 1) and 'exo' (empty = 0) columns. A cell that is not in the file does not
-    ///   exist (a structural 0). The cells are numbered in the order of the file.
-    /// sums file: columns dim;element;target, where dim is the name of a key column in the cells file. The sum constraints
-    ///   are taken in the order of the file (list the col sums first to get exactly the same as balance()).
-    /// constraints file (may be null): the terms of the extra constraints, columns constraint;[key columns];coef ('coef' may
+    /// Csv interface (long format) to the generic GRAS algorithm, Optimize.OptimizeGRAS(), for any number of dimensions.
+    /// Fields are separated by ';', the first line of each file is a header, and numbers use '.' as decimal separator. Names
+    /// are case-insensitive. The key columns are called dim1, dim2, ... (in fact any column name that is not 'value',
+    /// 'weight' or 'exo' is taken as a key column, in the order of the header).
+    /// input1.csv (cells): one line per existing cell, columns dim1;dim2;...;value, and optionally 'weight' (empty = 1) and
+    ///   'exo' (empty = 0). A cell that is not in the file does not exist (a structural 0). The cells are numbered in the order
+    ///   of the file.
+    /// input2.csv (sums): columns dim;element;value, where dim is the name of a key column in input1.csv (for instance dim1).
+    ///   The sum constraints are taken in the order of the file (list the dim2 sums first to get exactly the same as balance(),
+    ///   which takes the col sums first).
+    /// constraints1.csv (may be null): the terms of the extra constraints, columns constraint;dim1;dim2;...;coef ('coef' may
     ///   be left out or empty, meaning 1). A cell may appear more than once in a constraint (the coefficients are added up).
     ///   Terms with a cell that does not exist are skipped (it is 0 and stays 0). Constraints are taken in order of appearance.
-    /// targets file (may be null): columns constraint;target. A constraint without a target has target 0 (as in balance()).
-    /// result file: the same format as the cells file, with the balanced values in the 'value' column.
+    /// constraints2.csv (may be null): the targets of the extra constraints, columns constraint;value. A constraint that is not
+    ///   listed has target 0 (as in balance()).
+    /// output.csv: the balanced cells, columns dim1;dim2;...;value, in the same order as input1.csv.
     /// </summary>
     public static class OptimizeGRASCsv
     {
         public const char separator = ';';
 
         /// <summary>
-        /// Reads the files, solves with GRAS, and writes the result file (if resultFile is not null). The result file is
+        /// Reads the files, solves with GRAS, and writes the output file (if outputFile is not null). The output file is
         /// written whatever the status, so check the returned info (status, iterations).
         /// </summary>
-        public static OptimizeGRASInfo Run(string cellsFile, string sumsFile, string constraintsFile, string targetsFile, string resultFile, OptimizeGRASOptions options)
+        public static OptimizeGRASInfo Run(string input1File, string input2File, string constraints1File, string constraints2File, string outputFile, OptimizeGRASOptions options)
         {
-            OptimizeGRASProblem p = Read(cellsFile, sumsFile, constraintsFile, targetsFile);
+            OptimizeGRASProblem p = Read(input1File, input2File, constraints1File, constraints2File);
             OptimizeGRASInfo info;
             double[] x = Solve(p, options, out info);
-            if (resultFile != null) Write(resultFile, p, x);
+            if (outputFile != null) Write(outputFile, p, x);
             return info;
         }
 
         /// <summary>
-        /// Calls the generic GRAS algorithm on a problem read from csv files. Returns the balanced cells, in the order of the cells file.
+        /// Calls the generic GRAS algorithm on a problem read from csv files. Returns the balanced cells, in the order of input1.csv.
         /// </summary>
         public static double[] Solve(OptimizeGRASProblem p, OptimizeGRASOptions options, out OptimizeGRASInfo info)
         {
@@ -1697,16 +1701,16 @@ namespace Gekko
         }
 
         /// <summary>
-        /// Reads a GRAS problem from csv files (see the class description). constraintsFile and targetsFile may be null.
+        /// Reads a GRAS problem from csv files (see the class description). constraints1File and constraints2File may be null.
         /// </summary>
-        public static OptimizeGRASProblem Read(string cellsFile, string sumsFile, string constraintsFile, string targetsFile)
+        public static OptimizeGRASProblem Read(string input1File, string input2File, string constraints1File, string constraints2File)
         {
             OptimizeGRASProblem p = new OptimizeGRASProblem();
             string[] header;
             List<string[]> lines;
 
             // ---------- cells ----------
-            lines = ReadTable(cellsFile, out header);
+            lines = ReadTable(input1File, out header);
             int iValue = -1; int iWeight = -1; int iExo = -1;
             List<int> keyColumns = new List<int>();
             for (int i = 0; i < header.Length; i++)
@@ -1717,13 +1721,13 @@ namespace Gekko
                 else if (G.Equal(column, "exo")) iExo = i;
                 else
                 {
-                    if (p.dimNames.Exists(x => G.Equal(x, column))) new Error(cellsFile + ": the column '" + column + "' appears more than once");
+                    if (p.dimNames.Exists(x => G.Equal(x, column))) new Error(input1File + ": the column '" + column + "' appears more than once");
                     keyColumns.Add(i);
                     p.dimNames.Add(column);
                 }
             }
-            if (iValue < 0) new Error(cellsFile + ": expected a 'value' column in the header");
-            if (keyColumns.Count == 0) new Error(cellsFile + ": expected at least one key column, for instance row;col;value");
+            if (iValue < 0) new Error(input1File + ": expected a 'value' column in the header");
+            if (keyColumns.Count == 0) new Error(input1File + ": expected at least one key column, for instance dim1;dim2;value");
 
             int n = lines.Count;
             p.x0 = new double[n];
@@ -1743,20 +1747,20 @@ namespace Gekko
                     elements[d].Add(key[d]);
                 }
                 string id = string.Join(";", key);
-                if (p.index.ContainsKey(id)) new Error(cellsFile + ": the cell " + id + " is listed more than once");
+                if (p.index.ContainsKey(id)) new Error(input1File + ": the cell " + id + " is listed more than once");
                 p.index.Add(id, k);
                 p.keys.Add(key);
-                p.x0[k] = ParseNumber(fields[iValue], cellsFile);
-                if (G.IsNumericalError(p.x0[k])) new Error(cellsFile + ": the cell " + id + " has a missing value");
+                p.x0[k] = ParseNumber(fields[iValue], input1File);
+                if (G.IsNumericalError(p.x0[k])) new Error(input1File + ": the cell " + id + " has a missing value");
                 weights[k] = 1d;
                 if (iWeight >= 0 && fields[iWeight] != "")
                 {
-                    weights[k] = ParseNumber(fields[iWeight], cellsFile);
+                    weights[k] = ParseNumber(fields[iWeight], input1File);
                     anyWeight = true;
                 }
                 if (iExo >= 0 && fields[iExo] != "")
                 {
-                    exo[k] = ParseNumber(fields[iExo], cellsFile);
+                    exo[k] = ParseNumber(fields[iExo], input1File);
                     anyExo = true;
                 }
             }
@@ -1764,23 +1768,23 @@ namespace Gekko
             if (anyExo) p.exo = exo;
 
             // ---------- sums ----------
-            lines = ReadTable(sumsFile, out header);
-            int iDim = Column(header, "dim", sumsFile);
-            int iElement = Column(header, "element", sumsFile);
-            int iTarget = Column(header, "target", sumsFile);
+            lines = ReadTable(input2File, out header);
+            int iDim = Column(header, "dim", input2File);
+            int iElement = Column(header, "element", input2File);
+            int iTarget = Column(header, "value", input2File);
             Dictionary<string, OptimizeConstraint> sums = new Dictionary<string, OptimizeConstraint>(StringComparer.OrdinalIgnoreCase); //"dim;element" --> sum constraint
             bool[] hasSums = new bool[p.dimNames.Count];
             foreach (string[] fields in lines)
             {
                 string dimName = fields[iDim];
                 int d = p.dimNames.FindIndex(x => G.Equal(x, dimName));
-                if (d < 0) new Error(sumsFile + ": '" + dimName + "' is not a key column in " + cellsFile);
+                if (d < 0) new Error(input2File + ": '" + dimName + "' is not a key column in " + input1File);
                 string id = d + ";" + fields[iElement];
-                if (sums.ContainsKey(id)) new Error(sumsFile + ": " + dimName + " '" + fields[iElement] + "' is listed more than once");
+                if (sums.ContainsKey(id)) new Error(input2File + ": " + dimName + " '" + fields[iElement] + "' is listed more than once");
                 OptimizeConstraint constraint = new OptimizeConstraint();
                 constraint.name = p.dimNames[d] + " '" + fields[iElement] + "'"; //for instance "row 'a'", as in balance()
-                constraint.target = ParseNumber(fields[iTarget], sumsFile);
-                if (G.IsNumericalError(constraint.target)) new Error(sumsFile + ": " + constraint.name + " has a missing target");
+                constraint.target = ParseNumber(fields[iTarget], input2File);
+                if (G.IsNumericalError(constraint.target)) new Error(input2File + ": " + constraint.name + " has a missing target");
                 constraint.dim = d;
                 sums.Add(id, constraint);
                 p.constraints.Add(constraint);
@@ -1794,20 +1798,20 @@ namespace Gekko
                 {
                     if (!hasSums[d]) continue; //no sums in this dimension
                     OptimizeConstraint constraint;
-                    if (!sums.TryGetValue(d + ";" + p.keys[k][d], out constraint)) new Error(sumsFile + ": no target for " + p.dimNames[d] + " '" + p.keys[k][d] + "' (used by the cell " + string.Join(";", p.keys[k]) + ")");
+                    if (!sums.TryGetValue(d + ";" + p.keys[k][d], out constraint)) new Error(input2File + ": no target for " + p.dimNames[d] + " '" + p.keys[k][d] + "' (used by the cell " + string.Join(";", p.keys[k]) + ")");
                     constraint.cells.Add(k);
                     constraint.coefficients.Add(1d);
                 }
             }
 
             // ---------- extra constraints ----------
-            if (constraintsFile != null)
+            if (constraints1File != null)
             {
-                lines = ReadTable(constraintsFile, out header);
-                int iName = Column(header, "constraint", constraintsFile);
+                lines = ReadTable(constraints1File, out header);
+                int iName = Column(header, "constraint", constraints1File);
                 int iCoef = FindColumn(header, "coef"); //-1 if not there: all coefficients are 1
                 int[] iKey = new int[p.dimNames.Count];
-                for (int d = 0; d < iKey.Length; d++) iKey[d] = Column(header, p.dimNames[d], constraintsFile);
+                for (int d = 0; d < iKey.Length; d++) iKey[d] = Column(header, p.dimNames[d], constraints1File);
                 List<string> names = new List<string>(); //in order of first appearance
                 Dictionary<string, Dictionary<int, double>> terms = new Dictionary<string, Dictionary<int, double>>(StringComparer.OrdinalIgnoreCase); //name --> (cell number --> coefficient)
                 foreach (string[] fields in lines)
@@ -1824,10 +1828,10 @@ namespace Gekko
                     for (int d = 0; d < key.Length; d++)
                     {
                         key[d] = fields[iKey[d]];
-                        if (!elements[d].Contains(key[d])) new Error(constraintsFile + ": unknown " + p.dimNames[d] + " '" + key[d] + "' in constraint '" + name + "'");
+                        if (!elements[d].Contains(key[d])) new Error(constraints1File + ": unknown " + p.dimNames[d] + " '" + key[d] + "' in constraint '" + name + "'");
                     }
                     double coef = 1d;
-                    if (iCoef >= 0 && fields[iCoef] != "") coef = ParseNumber(fields[iCoef], constraintsFile);
+                    if (iCoef >= 0 && fields[iCoef] != "") coef = ParseNumber(fields[iCoef], constraints1File);
                     int k;
                     if (!p.index.TryGetValue(string.Join(";", key), out k)) continue; //a non-existing cell is 0 and stays 0, so it does not matter
                     double d0;
@@ -1836,18 +1840,18 @@ namespace Gekko
                 }
 
                 Dictionary<string, double> targets = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-                if (targetsFile != null)
+                if (constraints2File != null)
                 {
-                    lines = ReadTable(targetsFile, out header);
-                    int iName2 = Column(header, "constraint", targetsFile);
-                    int iTarget2 = Column(header, "target", targetsFile);
+                    lines = ReadTable(constraints2File, out header);
+                    int iName2 = Column(header, "constraint", constraints2File);
+                    int iTarget2 = Column(header, "value", constraints2File);
                     foreach (string[] fields in lines)
                     {
                         string name = fields[iName2];
-                        if (!terms.ContainsKey(name)) new Error(targetsFile + ": the constraint '" + name + "' is not in " + constraintsFile);
-                        if (targets.ContainsKey(name)) new Error(targetsFile + ": the constraint '" + name + "' is listed more than once");
-                        double target = ParseNumber(fields[iTarget2], targetsFile);
-                        if (G.IsNumericalError(target)) new Error(targetsFile + ": the constraint '" + name + "' has a missing target");
+                        if (!terms.ContainsKey(name)) new Error(constraints2File + ": the constraint '" + name + "' is not in " + constraints1File);
+                        if (targets.ContainsKey(name)) new Error(constraints2File + ": the constraint '" + name + "' is listed more than once");
+                        double target = ParseNumber(fields[iTarget2], constraints2File);
+                        if (G.IsNumericalError(target)) new Error(constraints2File + ": the constraint '" + name + "' has a missing target");
                         targets.Add(name, target);
                     }
                 }
@@ -1868,17 +1872,17 @@ namespace Gekko
                     p.constraints.Add(constraint); //dim = -1
                 }
             }
-            else if (targetsFile != null)
+            else if (constraints2File != null)
             {
-                new Error("A targets file (" + targetsFile + ") needs a constraints file");
+                new Error("constraints2.csv (" + constraints2File + ", the targets) needs constraints1.csv (the terms)");
             }
 
             return p;
         }
 
         /// <summary>
-        /// Writes the balanced cells x, in the same format as the cells file (the 'value' column holds the balanced values).
-        /// Numbers are written so that they read back exactly.
+        /// Writes the balanced cells x (output.csv): the key columns and 'value', in the same order as input1.csv. The weight
+        /// and exo columns are inputs, so they are not repeated here. Numbers are written so that they read back exactly.
         /// </summary>
         public static void Write(string file, OptimizeGRASProblem p, double[] x)
         {
@@ -1887,15 +1891,11 @@ namespace Gekko
             List<string> lines = new List<string>();
             List<string> header = new List<string>(p.dimNames);
             header.Add("value");
-            if (p.weights != null) header.Add("weight");
-            if (p.exo != null) header.Add("exo");
             lines.Add(string.Join(sep, header));
             for (int k = 0; k < x.Length; k++)
             {
                 List<string> fields = new List<string>(p.keys[k]);
                 fields.Add(FormatNumber(x[k]));
-                if (p.weights != null) fields.Add(p.weights[k] == 1d ? "" : FormatNumber(p.weights[k]));
-                if (p.exo != null) fields.Add(p.exo[k] == 0d ? "" : FormatNumber(p.exo[k]));
                 lines.Add(string.Join(sep, fields));
             }
             System.IO.File.WriteAllLines(file, lines);
