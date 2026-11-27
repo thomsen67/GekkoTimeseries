@@ -26340,9 +26340,6 @@ print(df2)
         [TestMethod]
         public void _Test_Balance1()
         {
-            //TODO: handle pure == 0d.         
-            //TODO: abs() on function? And how do negative cells do?
-            //
             //Gauss program for ii == 1 and 2:
             //The following Gauss program that has been tested a lot on Statistics Denmark.
             //It seems that if all cell and totals values are flipped sign-wise, the Gauss program results also just flip.
@@ -26354,11 +26351,7 @@ print(df2)
             //OR:
             //x = { -1 2 0 5, -3 - 5 6 0, -2 3 - 5 4};
             //u = { 3, -5, 0};     //true: {6, -2, 0}
-            //v = { -6, 0, -2, 6};  //true: {-6, 0, 1, 9}
-            //OR:
-            //x = { -1  2  0  5, -3 - 5  6  0, -2  3 - 5  4};
-            //u = { 3, -5, 0};     //true: {6, -2, 0}
-            //v = { -6, 0, -2, 6};  //true: {-6, 0, 1, 9}
+            //v = { -6, 0, -2, 6};  //true: {-6, 0, 1, 9}            
             //x[3, 2] = x[3, 2] - 3; u[3] = u[3] - 3; v[2] = v[2] - 3;
             //x[2, 1] = x[2, 1] + 3; u[2] = u[2] + 3; v[1] = v[1] + 3;
 
@@ -26510,6 +26503,7 @@ print(df2)
                         }
                         I("#exo = (  ('a','a'),  );");
                         I("#exo0 = (  ('a','a', 0.00),  );"); //0% fixed, same as no #exo
+                        I("#exo30 = (  ('a','a', 0.30),  );"); //30% fixed, same as no #exo
                         I("#exo1 = (  ('a','a', 1.00),  );"); //100% fixed, same as normal #exo
                         I("#weights = (('b','b',2), ('c','c',0.5));");
                         I("#weights2a = (  ('a','a',1),  );");
@@ -26558,12 +26552,7 @@ print(df2)
                         
                         I("io0b_gras = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints1, %type = 'gras'));");
                         if (sign == 1) Helper_Negate("io0b_gras");
-                        I("prt <n> io0b_gras;");
-
-                        //The following is actually not precise if the coefficients of any restriction differ in abs size. Here, they do not differ, so the results are the same.
-                        I("io0b_gras_nonprecise = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints1, %type = 'gras'));");
-                        if (sign == 1) Helper_Negate("io0b_gras_nonprecise");
-                        I("prt <n> io0b_gras_nonprecise;");
+                        I("prt <n> io0b_gras;");                        
 
                         I("io0b_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (#constraints = #constraints1, %type = 'entropy'));");
                         if (sign == 1) Helper_Negate("io0b_entropy");
@@ -26581,8 +26570,12 @@ print(df2)
                         //Only testing special cases                        
                         I("io0c_rasexo0 = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exo0, %type = 'ras'));");
                         if (sign == 1) Helper_Negate("io0c_rasexo0");
-                        I("prt <n> io0c_rasexo0;");                        
-                        
+                        I("prt <n> io0c_rasexo0;");
+                                                
+                        I("io0c_grasexo30 = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exo30, %type = 'gras'));");
+                        if (sign == 1) Helper_Negate("io0c_grasexo30");
+                        I("prt <n> io0c_grasexo30;");
+
                         I("io0c_rasexo1 = balance(io, rowsum, colsum, #rownames, #colnames, (#exo = #exo1, %type = 'ras'));");
                         if (sign == 1) Helper_Negate("io0c_rasexo1");
                         I("prt <n> io0c_rasexo1;");
@@ -26666,7 +26659,7 @@ print(df2)
 
                         I("io2a_entropy = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'entropy', %tol = 0.0001));");
                         if (sign == 1) Helper_Negate("io2a_entropy");
-                        I("prt <n> io2a_entropy;"); //This one is BAD, does not converge with status 7...
+                        I("prt <n> io2a_entropy;");
 
                         I("io2b_gras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras', #exo = #exo2, %tol = 0.0000000000001));");
                         if (sign == 1) Helper_Negate("io2b_gras");
@@ -26689,14 +26682,9 @@ print(df2)
                             // -----------------------------------------------------------------------
                             // io0b_entropy == io0b_gras
                             // -----------------------------------------------------------------------
-                            Helper_CompareCells("io0b_entropy", "io0b_gras", 5d * deltaHere, rows, cols, t);
-                            //The one below is technically broken, but does not use an implicit Newton solver. It is best for conditions where abs coeffecients are very similar.
-                            double BAD = 100000d; 
-                            Helper_CompareCells("io0b_entropy", "io0b_gras_nonprecise", BAD * deltaHere, rows, cols, t);
-                            Assert.AreEqual((O.GetIVariableFromString("io0b_entropy[a,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t),
-                                            (O.GetIVariableFromString("io0b_entropy[a,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere);
-                            Assert.AreEqual(3d * (O.GetIVariableFromString("io0b_entropy[b,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t) +
-                                            2d * (O.GetIVariableFromString("io0b_entropy[c,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), 2d * sum, deltaHere);
+                            Helper_CompareCells("io0b_entropy", "io0b_gras", 2d * deltaHere, rows, cols, t); //For some reason, 2x is needed                            
+                            Helper_CompareCells2(deltaHere, sum, t, "io0b_entropy");
+                            Helper_CompareCells2(deltaHere, sum, t, "io0b_gras");
 
                             // === a fixed cell ===
                             // -----------------------------------------------------------------------
@@ -26706,18 +26694,25 @@ print(df2)
                             Helper_CompareCells("io0c_ras", "io0c_gras", deltaHere, rows, cols, t);
                             Helper_CompareCells("io0c_ras", "io0c_entropy", deltaHere, rows, cols, t);
                             Helper_CompareCells("io0c_ras", "io0b1_entropy", 5d * deltaHere, rows, cols, t);
+                            // ---
+                            //Free GRAS makes [a,a] = 14.6778. If 30% of [a,a] = 10 is removed, we are at [a,a] = 7. Setting this as starting value
+                            //  and deducting 3 from row/col totals, gives [a,a] as 10.5574 in a free GRAS. Add the 3 back, and 
+                            //  we are at 13.5574.
+                            Assert.AreEqual(13.5574, (O.GetIVariableFromString("io0c_grasexo30[a,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere);
 
                             // === a fixed cell and 2 constraints, overlapping with the cell ===
                             // -----------------------------------------------------------------------
                             // io0d_gras == io0d_entropy
                             // -----------------------------------------------------------------------
                             Helper_CompareCells("io0d_gras", "io0d_entropy", deltaHere, rows, cols, t);
+                            Helper_CompareCells2(deltaHere, sum, t, "io0d_gras");
 
                             // === a fixed cell and 2 constraints, overlapping with the cell + weights ===
                             // -----------------------------------------------------------------------
                             // io0e_gras == io0e_entropy
                             // -----------------------------------------------------------------------
                             Helper_CompareCells("io0e_gras", "io0e_entropy", 5d * deltaHere, rows, cols, t);
+                            Helper_CompareCells2(deltaHere, sum, t, "io0e_gras");
 
                             // === a cell with weight 1 ===
                             // -----------------------------------------------------------------------
@@ -26789,6 +26784,13 @@ print(df2)
             }
         }
 
+        private static void Helper_CompareCells2(double deltaHere, double sum, GekkoTime t, string s)
+        {
+            Assert.AreEqual((O.GetIVariableFromString(s + "[a,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t),
+                            (O.GetIVariableFromString(s + "[a,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), deltaHere);
+            Assert.AreEqual(3d * (O.GetIVariableFromString(s + "[b,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t) +
+                            2d * (O.GetIVariableFromString(s + "[c,d]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t), 2d * sum, deltaHere);
+        }
 
         private static void Helper_CompareCells(string goal, string trial, double deltaHere, List<string> rows, List<string> cols, GekkoTime t)
         {
