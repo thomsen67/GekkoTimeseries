@@ -90,41 +90,6 @@ namespace Gekko
     }
 
     /// <summary>
-    /// An exogenized cell (for GRAS). The part factor * value of the cell is held fixed: it is subtracted from the targets
-    /// before balancing, and added back afterwards. The rest, (1 - factor) * value, is balanced like any other cell.
-    /// factor = 1 (default): the whole cell is fixed. factor = 0: no exogenization. Must be between 0 and 1.
-    /// </summary>
-    public class OptimizeExo
-    {
-        public int cell; //cell number in OptimizeCells
-        public double factor = 1d;
-
-        public OptimizeExo(int cell, double factor)
-        {
-            this.cell = cell;
-            this.factor = factor;
-        }
-    }
-
-    /// <summary>
-    /// A weighted cell (for GRAS). The cell's term in the entropy distance is weight * |a| * theta(x/a), so in each GRAS step
-    /// the cell is scaled by f^(1/weight) instead of f (more precisely: by exp(+/- size * lambda), with size =
-    /// |coefficient|/weight). weight > 1: the cell moves less (weight 2 = half as much in log terms).
-    /// weight &lt; 1: the cell moves more. Default 1. Must be > 0 (a weight going to infinity amounts to #exo).
-    /// </summary>
-    public class OptimizeWeight
-    {
-        public int cell; //cell number in OptimizeCells
-        public double weight = 1d;
-
-        public OptimizeWeight(int cell, double weight)
-        {
-            this.cell = cell;
-            this.weight = weight;
-        }
-    }
-
-    /// <summary>
     /// Outcome of a GRAS step, or of a GRAS run.
     /// </summary>
     public enum EGrasStatus
@@ -628,18 +593,18 @@ namespace Gekko
                 else if (rep.terminationtype == 2) s = "Relative step is no more than EpsX";
                 else if (rep.terminationtype == 4) s = "Gradient norm is no more than EpsG";
                 else if (rep.terminationtype == 5) s = "MaxIts steps was taken";
-                else if (rep.terminationtype == 7) s = "Stringent stopping conditions, no further improvement";
+                else if (rep.terminationtype == 7) s = "Stopping conditions are too stringent, further improvement is impossible";
 
                 //7 is probably bad...
                 if (rep.terminationtype == 1 || rep.terminationtype == 2 || rep.terminationtype == 4 || rep.terminationtype == 7)
                 {
-                    G.Writeln2("Optimized " + period + " (" + o.type + ") " + ni + "x" + nj + " cells" + sExtra + " using " + rep.iterationscount + " iteration" + G.S(rep.iterationscount) + " in " + G.Seconds(t2) + ", termination type '" + s + "'.");
+                    G.Writeln2("Optimized " + period + " (" + o.type + ") " + ni + "x" + nj + " cells" + sExtra + " using " + rep.iterationscount + " iteration" + G.S(rep.iterationscount) + " in " + G.Seconds(t2) + ", termination type " + rep.terminationtype + ".");
                 }
                 else
                 {
                     string s2 = null;
                     if (s != null) s2 = "Solver message: " + s;
-                    new Error("Optimization " + period + " (" + o.type + ") failed on " + ni + "x" + nj + " cells" + sExtra + " using " + rep.iterationscount + " iteration" + G.S(rep.iterationscount) + " in " + G.Seconds(t2) + ". " + s2 + ". Termination type '" + s + "'.");
+                    new Error("Optimization " + period + " (" + o.type + ") failed on " + ni + "x" + nj + " cells" + sExtra + " using " + rep.iterationscount + " iteration" + G.S(rep.iterationscount) + " in " + G.Seconds(t2) + ". " + s2 + ". Termination type " + rep.terminationtype + ".");
                 }
 
                 xResult = new double[ni, nj];
@@ -805,9 +770,9 @@ namespace Gekko
 
         /// <summary>
         /// GRAS on the table of cells, with a table of linear constraints (one constraint per row): first the col sums, then the
-        /// row sums, then the #constraints. Exogenized cells (#exo, optionally with a factor) are passed on as a list of
-        /// OptimizeExo, and handled inside the generic OptimizeGRAS(). Apart from building the row/col sums and finding a cell
-        /// by (row, col), nothing here assumes 2 dimensions.
+        /// row sums, then the #constraints. Exogenized cells (#exo, optionally with a factor) and #weights are passed on as
+        /// one value per cell (arrays), and handled inside the generic OptimizeGRAS(). Apart from building the row/col sums
+        /// and finding a cell by (row, col), nothing here assumes 2 dimensions.
         /// </summary>
         private static double[] OptimizeGRAS(OptimizeCells cells, double[] rowSums, double[] colSums, List<string> rowNames, List<string> colNames, IVariable constraints3, IVariable weights3, IVariable exo3, string period, OptimizerOptions o)
         {
@@ -870,9 +835,12 @@ namespace Gekko
                 }
             }
 
-            List<OptimizeExo> exo = new List<OptimizeExo>();
+            //#exo as one factor per cell (0 = not exogenized), or null if there is no #exo
+            double[] exo = null;
             if (exo3 != null)
             {
+                exo = new double[cells.Count];
+                Dictionary<int, double> given = new Dictionary<int, double>(); //to catch a cell that is exogenized twice
                 foreach (IVariable temp1 in O.ConvertToList(exo3))
                 {
                     //('a', 'b') or ('a', 'b', 0.5)
@@ -881,15 +849,27 @@ namespace Gekko
                     double factor = 1d; //default: the whole cell is fixed
                     if (temp2.Count == 3) factor = O.ConvertToVal(temp2[2]);
                     int k = FindCell(cells, rowNames, colNames, temp2, "#exo");
-                    if (k >= 0) exo.Add(new OptimizeExo(k, factor)); //a non-existing cell is 0 and stays 0 anyway
+                    if (k < 0) continue; //a non-existing cell is 0 and stays 0 anyway
+                    double existing;
+                    if (given.TryGetValue(k, out existing))
+                    {
+                        if (existing != factor) new Error("The same cell is exogenized twice in #exo, with different factors (" + existing + " and " + factor + ")");
+                        continue;
+                    }
+                    given.Add(k, factor);
+                    exo[k] = factor;
                 }
             }
-            int nExo = exo.Count(e => e.factor > 0d);
-            int nExoPartial = exo.Count(e => e.factor > 0d && e.factor < 1d);
+            int nExo = exo == null ? 0 : exo.Count(e => e > 0d);
+            int nExoPartial = exo == null ? 0 : exo.Count(e => e > 0d && e < 1d);
 
-            List<OptimizeWeight> weights = new List<OptimizeWeight>();
+            //#weights as one weight per cell (1 = default), or null if there are no #weights
+            double[] weights = null;
             if (weights3 != null)
             {
+                weights = new double[cells.Count];
+                for (int k = 0; k < weights.Length; k++) weights[k] = 1d;
+                Dictionary<int, double> given = new Dictionary<int, double>(); //to catch a cell that is weighted twice
                 foreach (IVariable temp1 in O.ConvertToList(weights3))
                 {
                     //('a', 'b', 2)
@@ -897,10 +877,18 @@ namespace Gekko
                     if (temp2.Count != 3) new Error("Expected 3 elements regarding weights, for instance ('a', 'b', 2)");
                     double weight = O.ConvertToVal(temp2[2]);
                     int k = FindCell(cells, rowNames, colNames, temp2, "#weights");
-                    if (k >= 0) weights.Add(new OptimizeWeight(k, weight)); //a non-existing cell is 0 and stays 0 anyway
+                    if (k < 0) continue; //a non-existing cell is 0 and stays 0 anyway
+                    double existing;
+                    if (given.TryGetValue(k, out existing))
+                    {
+                        if (existing != weight) new Error("The same cell is weighted twice in #weights, with different weights (" + existing + " and " + weight + ")");
+                        continue;
+                    }
+                    given.Add(k, weight);
+                    weights[k] = weight;
                 }
             }
-            int nWeights = weights.Count(w => w.weight != 1d);
+            int nWeights = weights == null ? 0 : weights.Count(w => w != 1d);
 
             DateTime t3 = DateTime.Now;
             OptimizeGRASOptions options = new OptimizeGRASOptions();
@@ -1009,8 +997,10 @@ namespace Gekko
         /// For row and col sums this is standard GRAS (closed-form factor). For a constraint whose cells have different sizes
         /// (|coefficient| / weight), the closed form is not the exact minimum entropy step, so such constraints get the exact
         /// step from a small Newton solver instead, see GRASPreciseStep().
-        /// exo (may be null): exogenized cells. For each, the part factor * x0 is held fixed, and only the rest is balanced.
-        /// The constraints given are not changed: the fixed parts are subtracted from the targets in a working copy.
+        /// exo (may be null): one exogenization factor per cell, between 0 and 1. The part exo[k] * x0[k] of cell k is held
+        /// fixed: it is subtracted from the targets before balancing, and added back afterwards. The rest, (1 - exo[k]) * x0[k],
+        /// is balanced like any other cell. exo[k] = 1: the whole cell is fixed. exo[k] = 0: not exogenized. null: no cells
+        /// are exogenized. The constraints given are not changed: the fixed parts are subtracted in a working copy.
         /// info: the outcome (iterations, errors, status, ...) and Newton statistics, see OptimizeGRASInfo. info.error2 and
         /// info.worst refer to the final cells (fixed parts included) and the constraints as given.
         /// options: iterMin, iterMax and tol, see OptimizeGRASOptions.
@@ -1018,10 +1008,12 @@ namespace Gekko
         /// must be &lt; tol first; only then is error2 computed (one extra sweep over the constraints). info.blockProblems: if
         /// status = InconsistentBlocks, a description of the blocks whose totals do not match (see GRASCheckBlocks()). The
         /// block check is done before iterating, and again if the run does not converge.
-        /// weights (may be null): weighted cells, minimizing sum(weight * |a| * theta(x/a)). In each step a cell is scaled
-        /// by exp(+/- size * lambda), with size = |coefficient| / weight (see GRASSize()).
+        /// weights (may be null): one weight per cell, > 0 (default 1), minimizing sum(weight * |a| * theta(x/a)). In each step a
+        /// cell is scaled by exp(+/- size * lambda), with size = |coefficient| / weight (see GRASSize()), so weight > 1: the cell
+        /// moves less (weight 2 = half as much in log terms), weight &lt; 1: it moves more (a weight going to infinity amounts
+        /// to exo = 1). null: all weights are 1.
         /// </summary>
-        static double[] OptimizeGRAS(double[] x0, List<OptimizeConstraint> constraints, List<OptimizeExo> exo, List<OptimizeWeight> weights, OptimizeGRASOptions options, out OptimizeGRASInfo info)
+        static double[] OptimizeGRAS(double[] x0, List<OptimizeConstraint> constraints, double[] exo, double[] weights, OptimizeGRASOptions options, out OptimizeGRASInfo info)
         {
             //
             // This is the 'real' generic GRAS algorithm.
@@ -1029,49 +1021,44 @@ namespace Gekko
             info = new OptimizeGRASInfo(); //iterations = -1 (failure) until converged, status = Ok
             double[] x = (double[])x0.Clone();
 
-            //Weights per cell (cellWeights[k] = 1 if not given). Stays null if no weights are given, which is the same as all weights = 1.
-            double[] cellWeights = null;
-            if (weights != null && weights.Count > 0)
+            //Weights: one per cell, all > 0. If they are all 1, it is the same as no weights (null), and null lets sum
+            //constraints skip the check for different sizes.
+            if (weights != null)
             {
-                cellWeights = new double[x.Length];
-                for (int k = 0; k < cellWeights.Length; k++) cellWeights[k] = 1d;
-                Dictionary<int, double> given = new Dictionary<int, double>(); //to catch a cell that is weighted twice
-                foreach (OptimizeWeight ow in weights)
+                if (weights.Length != x.Length) new Error("#weights: expected one weight per cell (" + x.Length + "), got " + weights.Length);
+                bool allOnes = true;
+                for (int k = 0; k < weights.Length; k++)
                 {
-                    if (G.IsNumericalError(ow.weight) || ow.weight <= 0d) new Error("#weights: a weight must be > 0 (and not missing or infinite), got " + ow.weight);
-                    double existing;
-                    if (given.TryGetValue(ow.cell, out existing))
-                    {
-                        if (existing != ow.weight) new Error("The same cell is weighted twice in #weights, with different weights (" + existing + " and " + ow.weight + ")");
-                        continue;
-                    }
-                    given.Add(ow.cell, ow.weight);
-                    cellWeights[ow.cell] = ow.weight;
+                    if (G.IsNumericalError(weights[k]) || weights[k] <= 0d) new Error("#weights: a weight must be > 0 (and not missing or infinite), got " + weights[k]);
+                    if (weights[k] != 1d) allOnes = false;
                 }
+                if (allOnes) weights = null;
             }
 
-            //Exogenized cells: fixedPart[k] = factor * x0[k] is held fixed, and x[k] = x0[k] - fixedPart[k] is balanced.
-            //A fully exogenized cell (factor = 1) has nothing left to balance, so it is left out of the working constraints.
+            //Exogenization: one factor per cell, between 0 and 1. If they are all 0, it is the same as no exo (null).
+            if (exo != null)
+            {
+                if (exo.Length != x.Length) new Error("#exo: expected one factor per cell (" + x.Length + "), got " + exo.Length);
+                bool allZeros = true;
+                for (int k = 0; k < exo.Length; k++)
+                {
+                    if (G.IsNumericalError(exo[k]) || exo[k] < 0d || exo[k] > 1d) new Error("#exo factor must be between 0 and 1, got " + exo[k]);
+                    if (exo[k] != 0d) allZeros = false;
+                }
+                if (allZeros) exo = null;
+            }
+
+            //Exogenized cells: fixedPart[k] = exo[k] * x0[k] is held fixed, and x[k] = x0[k] - fixedPart[k] is balanced.
+            //A fully exogenized cell (exo[k] = 1) has nothing left to balance, so it is left out of the working constraints.
             double[] fixedPart = null; //stays null if nothing is exogenized
-            HashSet<int> fullyExo = new HashSet<int>();
-            if (exo != null && exo.Count > 0)
+            if (exo != null)
             {
                 fixedPart = new double[x.Length];
-                Dictionary<int, double> factors = new Dictionary<int, double>(); //to catch a cell that is exogenized twice
-                foreach (OptimizeExo e in exo)
+                for (int k = 0; k < x.Length; k++)
                 {
-                    if (G.IsNumericalError(e.factor) || e.factor < 0d || e.factor > 1d) new Error("#exo factor must be between 0 and 1, got " + e.factor);
-                    double existing;
-                    if (factors.TryGetValue(e.cell, out existing))
-                    {
-                        if (existing != e.factor) new Error("The same cell is exogenized twice in #exo, with different factors (" + existing + " and " + e.factor + ")");
-                        continue;
-                    }
-                    factors.Add(e.cell, e.factor);
-                    if (e.factor == 0d) continue; //no exogenization
-                    fixedPart[e.cell] = e.factor * x0[e.cell];
-                    x[e.cell] = x0[e.cell] - fixedPart[e.cell]; //the free part (0 if factor = 1)
-                    if (e.factor == 1d) fullyExo.Add(e.cell);
+                    if (exo[k] == 0d) continue; //not exogenized
+                    fixedPart[k] = exo[k] * x0[k];
+                    x[k] = x0[k] - fixedPart[k]; //the free part (0 if exo[k] = 1)
                 }
             }
 
@@ -1089,7 +1076,7 @@ namespace Gekko
                     {
                         int k = constraint.cells[n];
                         w.target -= constraint.coefficients[n] * fixedPart[k]; //fixedPart is 0 for cells that are not exogenized
-                        if (fullyExo.Contains(k)) continue;
+                        if (exo[k] == 1d) continue; //fully exogenized
                         w.cells.Add(k);
                         w.coefficients.Add(constraint.coefficients[n]);
                     }
@@ -1106,7 +1093,7 @@ namespace Gekko
                 double error = 0d;
                 for (int c = 0; c < work.Count; c++)
                 {
-                    double gap = GRASScaleConstraint(x, work[c], cellWeights, options, info);
+                    double gap = GRASScaleConstraint(x, work[c], weights, options, info);
                     if (info.status != EGrasStatus.Ok)
                     {
                         info.worst = c;
