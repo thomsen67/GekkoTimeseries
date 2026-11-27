@@ -19,7 +19,6 @@ namespace Gekko
         public int rasGrasMinIterations = 0;
         public double epsilon = 0.0001d; //for hack 
         public bool strictExistence = false; //non-strict as default       
-        public bool constraintsUsePreciseEntropyMeasure = false; //GRAS: if true, constraints with coefficients of different sizes get the exact minimum entropy step (Newton), instead of the KRAS-like approximation
     }
 
     public enum EOptimizeType
@@ -109,8 +108,8 @@ namespace Gekko
 
     /// <summary>
     /// A weighted cell (for GRAS). The cell's term in the entropy distance is weight * |a| * theta(x/a), so in each GRAS step
-    /// the cell is scaled by f^(1/weight) instead of f (more precisely: by exp(+/- size * lambda), with size = 1/weight, or
-    /// |coefficient|/weight with %preciseCond). weight > 1: the cell moves less (weight 2 = half as much in log terms).
+    /// the cell is scaled by f^(1/weight) instead of f (more precisely: by exp(+/- size * lambda), with size =
+    /// |coefficient|/weight). weight > 1: the cell moves less (weight 2 = half as much in log terms).
     /// weight &lt; 1: the cell moves more. Default 1. Must be > 0 (a weight going to infinity amounts to #exo).
     /// </summary>
     public class OptimizeWeight
@@ -209,12 +208,7 @@ namespace Gekko
                             //If 'yes', will set a missing internal cell to 0 if it does not exist
                             //Careful if using for instance sqdif etc that may move a 0 to a non-0.
                             o.strictExistence = Program.GetYesNoNullLocalOption(O.ConvertToString(kvp.Value)) == EYesNoNull.Yes;
-                        }
-                        else if (G.Equal(kvp.Key, "%preciseCond"))
-                        {
-                            //If 'yes', for GRAS it will use an inner newton solver for conditions that are different in scale                            
-                            o.constraintsUsePreciseEntropyMeasure = Program.GetYesNoNullLocalOption(O.ConvertToString(kvp.Value)) == EYesNoNull.Yes;
-                        }
+                        }                        
                         else new Error("balance() function: did not recognize option '" + kvp.Key + "'");
                     }
                 }
@@ -864,13 +858,9 @@ namespace Gekko
 
             DateTime t3 = DateTime.Now;
             int iterations; double error; double error2; int worst; EGrasStatus status; string blockProblems;
-            double[] xResult = OptimizeGRAS(x, constraints, exo, weights, o.rasGrasMinIterations - 1, o.rasGrasMaxIterations - 1, o.toleranceAbsolute, o.constraintsUsePreciseEntropyMeasure, out iterations, out error, out error2, out worst, out status, out blockProblems);
+            double[] xResult = OptimizeGRAS(x, constraints, exo, weights, o.rasGrasMinIterations - 1, o.rasGrasMaxIterations - 1, o.toleranceAbsolute, out iterations, out error, out error2, out worst, out status, out blockProblems);
             string sExtra = null;
             if (nExtraConstraints > 0) sExtra += " with " + nExtraConstraints + " constraint" + G.S(nExtraConstraints);
-            if (nExtraConstraints > 0 && o.constraintsUsePreciseEntropyMeasure)
-            {
-                sExtra += " (precise entropy measure)";
-            }
             if (nExo > 0) sExtra += (sExtra == null ? " with " : " and ") + nExo + " exogenization" + G.S(nExo) + (nExoPartial > 0 ? " (" + nExoPartial + " partial)" : "");
             if (nWeights > 0) sExtra += (sExtra == null ? " with " : " and ") + nWeights + " weight" + G.S(nWeights);
             if (status == EGrasStatus.Infeasible)
@@ -965,19 +955,18 @@ namespace Gekko
         /// GRAS on a table of cells x and a list of linear constraints, taking one constraint at a time. Each constraint gets a
         /// factor f > 0: cells whose term (coefficient * cell) has the same sign as the target are multiplied by f, cells whose term
         /// has the opposite sign are divided by f, so that the constraint holds. Signs never change, and zeros stay zero.
-        /// For row and col sums this is standard GRAS. With coefficients of different sizes (in #constraints), it is the
-        /// KRAS-like simplification (meets the constraints, but is not exactly minimum entropy), unless precise = true:
-        /// then such constraints get the exact minimum entropy step, see GRASPreciseStep().
+        /// For row and col sums this is standard GRAS (closed-form factor). For a constraint whose cells have different sizes
+        /// (|coefficient| / weight), the closed form is not the exact minimum entropy step, so such constraints get the exact
+        /// step from a small Newton solver instead, see GRASPreciseStep().
         /// exo (may be null): exogenized cells. For each, the part factor * x0 is held fixed, and only the rest is balanced.
         /// The constraints given are not changed: the fixed parts are subtracted from the targets in a working copy.
         /// error2 and worst refer to the final cells (fixed parts included) and the constraints as given.
         /// blockProblems: if status = InconsistentBlocks, a description of the blocks whose totals do not match (see
         /// GRASCheckBlocks()), otherwise null. The check is done before iterating, and again if the run does not converge.
         /// weights (may be null): weighted cells, minimizing sum(weight * |a| * theta(x/a)). In each step a cell is scaled
-        /// by exp(+/- size * lambda), with size = |coefficient| / weight if precise, else 1 / weight (see GRASSize()).
-        /// Weights are always respected; precise only decides whether the coefficient sizes in #constraints count.
+        /// by exp(+/- size * lambda), with size = |coefficient| / weight (see GRASSize()).
         /// </summary>
-        static double[] OptimizeGRAS(double[] x0, List<OptimizeConstraint> constraints, List<OptimizeExo> exo, List<OptimizeWeight> weights, int iterMin, int iterMax, double tol, bool precise, out int iterations, out double error, out double error2, out int worst, out EGrasStatus status, out string blockProblems)
+        static double[] OptimizeGRAS(double[] x0, List<OptimizeConstraint> constraints, List<OptimizeExo> exo, List<OptimizeWeight> weights, int iterMin, int iterMax, double tol, out int iterations, out double error, out double error2, out int worst, out EGrasStatus status, out string blockProblems)
         {
             //
             // This is the 'real' generic GRAS algorithm.
@@ -1065,7 +1054,7 @@ namespace Gekko
                 error = 0d;
                 for (int c = 0; c < work.Count; c++)
                 {
-                    double gap = GRASScaleConstraint(x, work[c], cellWeights, tol, precise, out status);
+                    double gap = GRASScaleConstraint(x, work[c], cellWeights, tol, out status);
                     if (status != EGrasStatus.Ok)
                     {
                         worst = c;
@@ -1211,7 +1200,7 @@ namespace Gekko
         /// of all cells and targets are flipped, exactly the same numbers are computed, and the result is exactly the same with
         /// signs flipped. (This only relies on rounding being symmetric around 0, which it is in IEEE double arithmetic.)
         /// </summary>
-        private static double GRASScaleConstraint(double[] x, OptimizeConstraint constraint, double[] w, double tol, bool precise, out EGrasStatus status)
+        private static double GRASScaleConstraint(double[] x, OptimizeConstraint constraint, double[] w, double tol, out EGrasStatus status)
         {
             double positiveSum = 0d; //sum of positive terms (coefficient * cell)
             double negativeSum = 0d; //sum of abs(negative terms)
@@ -1241,13 +1230,12 @@ namespace Gekko
             double opposite = flip ? positiveSum : negativeSum; //sum of abs(terms) with the opposite sign
             double f = GRASFactor(same, opposite, Math.Abs(constraint.target));
 
-            if (f > 0d && !G.IsNumericalError(f) && OptimizePreciseEntropy.GRASPreciseNeeded(constraint, w, precise))
+            if (f > 0d && !G.IsNumericalError(f) && OptimizePreciseEntropy.GRASPreciseNeeded(constraint, w))
             {
-                //Precise and more complicated entropy measure: the cells' sizes (|coefficient| / weight, or 1 / weight) are not
-                //all the same, so the closed-form factor f is not the exact step. Without weights and without precise, this
-                //is never the case (all sizes are 1), so the closed form below is used, as in the KRAS-like approximation.
-                //(f = 0 or f = infinity just sets cells to 0, which is the same whatever the coefficients and weights.)
-                OptimizePreciseEntropy.GRASPreciseStep(x, constraint, w, precise, flip, Math.Abs(constraint.target), f, tol);
+                //The cells' sizes (|coefficient| / weight) are not all the same, so the closed-form factor f is not the exact
+                //step. For row/col sums without weights this is never the case (all sizes are 1), so the closed form below
+                //is used. (f = 0 or f = infinity just sets cells to 0, which is the same whatever the coefficients and weights.)
+                OptimizePreciseEntropy.GRASPreciseStep(x, constraint, w, flip, Math.Abs(constraint.target), f, tol);
                 return gap;
             }
 
@@ -1438,7 +1426,8 @@ namespace Gekko
     }
 
     /// <summary>
-    /// TTH: For GRAS, this introduces a solver for the rows/cols in case we have constraints that are dissimilar in absolute size.
+    /// TTH: For GRAS, this introduces a solver for the rows/cols in case we have constraints that are dissimilar in absolute size
+    /// (or cells with different weights).
     /// It involves a Newton step, which is ok in itself, but the whole thing ought to be tested well before unleashed.
     /// In normal cases like c11*f + c12*f - c13/f = tot, the f's solve as a quadratic. When the constraints are not simple additive
     /// like here, exponents of f must be used to be 100% correct, like ...*f^(0.342). That is what the solver handles.
@@ -1451,30 +1440,30 @@ namespace Gekko
         // same, this is the closed-form GRAS factor, so these methods are only used for constraints with different sizes.
         // Like GRASScaleConstraint(), everything is done in the orientation where the target is >= 0, so flipping the sign
         // of all cells and targets still gives exactly the same result with signs flipped.
-        // Note: with #weights these methods are needed (not only with %preciseCond), so they cannot simply be removed anymore.
+        // These methods are only called for constraints whose sizes differ, so plain row/col sums without weights never get here.
 
         /// <summary>
-        /// The size (exponent) of a cell in a constraint: |coefficient| / weight if precise, else 1 / weight. Without weights
-        /// (w = null) the weight is 1. So without precise, the coefficient sizes are ignored (the KRAS-like approximation),
-        /// but weights are still respected.
+        /// The size (exponent) of a cell in a constraint: |coefficient| / weight. Without weights (w = null) the weight is 1.
         /// </summary>
-        public static double GRASSize(OptimizeConstraint constraint, int n, double[] w, bool precise)
+        public static double GRASSize(OptimizeConstraint constraint, int n, double[] w)
         {
-            double size = precise ? Math.Abs(constraint.coefficients[n]) : 1d;
+            double size = Math.Abs(constraint.coefficients[n]);
             if (w != null) size /= w[constraint.cells[n]];
             return size;
         }
 
         /// <summary>
         /// True if the cells of the constraint do not all have the same size (see GRASSize()), so that the closed-form factor
-        /// is not the exact step. Always false without precise and without weights.
+        /// is not the exact step. Always false for row/col sums without weights.
         /// </summary>
-        public static bool GRASPreciseNeeded(OptimizeConstraint constraint, double[] w, bool precise)
+        public static bool GRASPreciseNeeded(OptimizeConstraint constraint, double[] w)
         {
-            if (!precise && w == null) return false; //all sizes are 1
+            if (w == null && constraint.dim >= 0) return false; //sum constraint without weights: all sizes are 1 (shortcut)
+            if (constraint.cells.Count < 2) return false;
+            double size0 = GRASSize(constraint, 0, w);
             for (int n = 1; n < constraint.cells.Count; n++)
             {
-                if (GRASSize(constraint, n, w, precise) != GRASSize(constraint, 0, w, precise)) return true;
+                if (GRASSize(constraint, n, w) != size0) return true;
             }
             return false;
         }
@@ -1485,7 +1474,7 @@ namespace Gekko
         /// tells whether the terms must be sign-flipped to match that orientation (as in GRASScaleConstraint()).
         /// f is the closed-form GRAS factor (0 &lt; f &lt; infinity), used for the starting guess.
         /// </summary>
-        public static void GRASPreciseStep(double[] x, OptimizeConstraint constraint, double[] w, bool precise, bool flip, double target, double f, double tol)
+        public static void GRASPreciseStep(double[] x, OptimizeConstraint constraint, double[] w, bool flip, double target, double f, double tol)
         {
             //TTH: This actually seems robust. Analytical derivatives are used, there are bounds, bisection may be used.
             const int maxNewtonIterations = 100;
@@ -1498,7 +1487,7 @@ namespace Gekko
             {
                 double term = Math.Abs(constraint.coefficients[n] * x[constraint.cells[n]]);
                 if (term == 0d) continue;
-                double size = GRASSize(constraint, n, w, precise);
+                double size = GRASSize(constraint, n, w);
                 absSum += term;
                 sizeSum += term * size;
                 maxSize = Math.Max(maxSize, size);
@@ -1513,7 +1502,7 @@ namespace Gekko
             for (int i = 0; i < maxNewtonIterations; i++)
             {
                 double sum; double derivative;
-                GRASPreciseSum(x, constraint, w, precise, flip, lambda, out sum, out derivative);
+                GRASPreciseSum(x, constraint, w, flip, lambda, out sum, out derivative);
                 double h = sum - target;
                 if (double.IsNaN(h)) break; //the cells are NaN already: give up here (the outer loop reports it as diverged)
                 if (Math.Abs(h) < tol) break; //solved within the global tolerance
@@ -1533,7 +1522,7 @@ namespace Gekko
                 int k = constraint.cells[n];
                 double term = constraint.coefficients[n] * x[k];
                 if (flip) term = -term;
-                double size = GRASSize(constraint, n, w, precise);
+                double size = GRASSize(constraint, n, w);
                 if (term > 0d) x[k] *= Math.Exp(size * lambda); //same sign as the target
                 else if (term < 0d) x[k] *= Math.Exp(-size * lambda); //opposite sign. Zeros are not touched
             }
@@ -1543,7 +1532,7 @@ namespace Gekko
         /// The sum of the (orientation-flipped) terms if the cells were scaled with lambda as in GRASPreciseStep(), and its
         /// derivative with respect to lambda (always > 0).
         /// </summary>
-        private static void GRASPreciseSum(double[] x, OptimizeConstraint constraint, double[] w, bool precise, bool flip, double lambda, out double sum, out double derivative)
+        private static void GRASPreciseSum(double[] x, OptimizeConstraint constraint, double[] w, bool flip, double lambda, out double sum, out double derivative)
         {
             sum = 0d;
             derivative = 0d;
@@ -1551,7 +1540,7 @@ namespace Gekko
             {
                 double term = constraint.coefficients[n] * x[constraint.cells[n]];
                 if (flip) term = -term;
-                double size = GRASSize(constraint, n, w, precise);
+                double size = GRASSize(constraint, n, w);
                 if (term > 0d)
                 {
                     double e = term * Math.Exp(size * lambda);
