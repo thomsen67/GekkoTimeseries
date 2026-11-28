@@ -1051,20 +1051,20 @@ namespace Gekko
             List<OptimizeConstraint> constraints = GRASConstraintsFromTables(input1, input2, constraints1, constraints2, options); //from names to cell numbers (also checks the tables)
             double[] weights = GRASCheckWeights(input1.weight, input1.value.Length); //null if there are no weights (or all are 1)
             double[] exo = GRASCheckExo(input1.exo, input1.value.Length); //null if nothing is exogenized
-            double[] fixedPart = GRASFixedPart(input1.value, exo); //exo * x0: held fixed (null if nothing is exogenized)
-            double[] x = GRASFreePart(input1.value, fixedPart); //x0 - fixedPart: the part that is balanced (a new array)
-            List<OptimizeConstraint> work = GRASWorkConstraints(constraints, exo, fixedPart); //with the fixed parts subtracted from the targets
+            double[] exoPart = GRASExoPart(input1.value, exo); //exo * x0: held fixed (null if nothing is exogenized)
+            double[] x = GRASFreePart(input1.value, exoPart); //x = x0 - exoPart (a new array). Note that near the end, exoPart is added back!
+            List<OptimizeConstraint> constraintsWithoutExo = GRASWorkConstraints(constraints, exo, exoPart); //with the fixed parts subtracted from the targets
 
             //Blocks whose totals do not match, seen already in the start values: no point in iterating
-            info.blockProblems = GRASCheckBlocks(x, work, options);
+            info.blockProblems = GRASCheckBlocks(x, constraintsWithoutExo, options);
             if (info.blockProblems != null) info.status = EGrasStatus.InconsistentBlocks;
 
             for (int iter = 0; info.status == EGrasStatus.Ok && iter < options.iterMax; iter++)
             {
                 double errorCheap = 0d;
-                for (int c = 0; c < work.Count; c++)
+                for (int c = 0; c < constraintsWithoutExo.Count; c++)
                 {
-                    double gap = GRASScaleConstraint(x, work[c], weights, options, info); //changes x (and info)
+                    double gap = GRASScaleConstraint(x, constraintsWithoutExo[c], weights, options, info); //changes x (and info)
                     if (info.status != EGrasStatus.Ok)
                     {
                         info.worst = c;
@@ -1079,7 +1079,7 @@ namespace Gekko
                     //The cheap test passed (gaps seen during the pass, before each step). Now the real test: the gaps after the
                     //pass, in the constraints as given, with the fixed parts included. This gives exactly the same numbers as
                     //the error computed below, after the fixed parts are added back.
-                    double[] gapsNow = GRASGaps(x, fixedPart, constraints);
+                    double[] gapsNow = GRASGaps(x, exoPart, constraints);
                     int largestNow = GRASArgMax(gapsNow);
                     info.error = largestNow < 0 ? 0d : gapsNow[largestNow];
                     if (info.error < options.tol)
@@ -1094,13 +1094,13 @@ namespace Gekko
             {
                 //Not converged: check the blocks again with the current cells, where rows/cols with a zero target may have been
                 //set to 0 during the run, which can split a block into smaller blocks whose totals do not match
-                info.blockProblems = GRASCheckBlocks(x, work, options);
+                info.blockProblems = GRASCheckBlocks(x, constraintsWithoutExo, options);
                 if (info.blockProblems != null) info.status = EGrasStatus.InconsistentBlocks;
             }
 
-            if (fixedPart != null)
+            if (exoPart != null)
             {
-                for (int k = 0; k < x.Length; k++) x[k] += fixedPart[k]; //add the fixed parts back
+                for (int k = 0; k < x.Length; k++) x[k] += exoPart[k]; //add the fixed parts back
             }
 
             double[] gaps = GRASGaps(x, null, constraints); //fixed parts are included in x now
@@ -1161,7 +1161,7 @@ namespace Gekko
         /// The part of each cell that is held fixed: fixedPart[k] = exo[k] * x0[k] (0 if the cell is not exogenized).
         /// null if exo is null.
         /// </summary>
-        private static double[] GRASFixedPart(double[] x0, double[] exo)
+        private static double[] GRASExoPart(double[] x0, double[] exo)
         {
             if (exo == null) return null;
             double[] fixedPart = new double[x0.Length];
