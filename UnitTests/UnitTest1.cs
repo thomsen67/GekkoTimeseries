@@ -26319,14 +26319,20 @@ print(df2)
             Assert.IsTrue(s.Contains("fall into 2 independent blocks (linked through non-zero cells"));
         }
 
+        [TestMethod]
         public void _Test_Balance8()
         {
-            double deltaHere = 0.0001d;  //!! adjust this if convergence criteria change!!
+            //GRAS on a 2x2x2 array-series with negative cells.
+            //The expected values are computed with a root finder on min sum |a| * theta(x/a), so should be ok.
+            //The totals come from a table with the same signs as io: {2, -3, 6, 5, 9, -2, -6, 5} (dim1 slowest).
+            double deltaHere = 0.000001d;
             int year = 2020;
-            double sum = 6d;
+            GekkoTime t = new GekkoTime(EFreq.A, year, 1);
             List<string> dim1 = new List<string>() { "a", "b" };
             List<string> dim2 = new List<string>() { "a", "b" };
             List<string> dim3 = new List<string>() { "a", "b" };
+            double Value(string s) => (O.GetIVariableFromString(s, ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t);
+
             for (int sign = 0; sign < 2; sign++)
             {
                 I("reset;");
@@ -26341,18 +26347,47 @@ print(df2)
                 I("io[b,a,a] = 7;"); I("io[b,a,b] = -1;");
                 I("io[b,b,a] = -8;"); I("io[b,b,b] = 4;");
 
-                I("dim1sum = series(1);");
-                I("dim1sum[a]= 87;"); I("dim1sum[b]= 147;");
+                I("dim1sum = series(1);"); I("dim1sum[a] = 10;"); I("dim1sum[b] = 6;");  //sums of io[a,*,*] and io[b,*,*]
+                I("dim2sum = series(1);"); I("dim2sum[a] = 6;"); I("dim2sum[b] = 10;");  //sums of io[*,a,*] and io[*,b,*]
+                I("dim3sum = series(1);"); I("dim3sum[a] = 11;"); I("dim3sum[b] = 5;");  //sums of io[*,*,a] and io[*,*,b]
 
-
-                if (sign == 1)
+                if (sign == 0)
+                {                                        
+                    I("io2 = balance(io, (dim1sum, dim2sum, dim3sum), (#dim1names, #dim2names, #dim3names), (%type = 'gras', %tol = 0.0000000001));");
+                }
+                else
                 {
-                    Helper_Negate("io", "rowsum", "colsum");
+                    // ---- with io[a,a,a] exogenized ----
+                    I("#exo = (('a','a','a'),);");
+                    Helper_Negate("io", "dim1sum", "dim2sum", "dim3sum");
+                    I("io2 = balance(io, (dim1sum, dim2sum, dim3sum), (#dim1names, #dim2names, #dim3names), (%type = 'gras', #exo = #exo, %tol = 0.0000000001));");
+                    Helper_Negate("io2");
                 }
 
-                I("io0a_ras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'ras'));");
-                if (sign == 1) Helper_Negate("io0a_ras");
-                I("prt <n> io0a_ras;");
+                // ---- free GRAS ----                
+
+                if (sign == 0)
+                {
+                    Assert.AreEqual(1.1186604048, Value("io2[a,a,a]"), deltaHere);
+                    Assert.AreEqual(-2.7333949691, Value("io2[a,a,b]"), deltaHere);
+                    Assert.AreEqual(6.5072433200, Value("io2[a,b,a]"), deltaHere);
+                    Assert.AreEqual(5.1074912443, Value("io2[a,b,b]"), deltaHere);
+                    Assert.AreEqual(8.8271419933, Value("io2[b,a,a]"), deltaHere);
+                    Assert.AreEqual(-1.2124074289, Value("io2[b,a,b]"), deltaHere);
+                    Assert.AreEqual(-5.4530457180, Value("io2[b,b,a]"), deltaHere);
+                    Assert.AreEqual(3.8383111537, Value("io2[b,b,b]"), deltaHere);
+                }
+                else
+                {
+                    Assert.AreEqual(1d, Value("io2[a,a,a]"), deltaHere); //fixed
+                    Assert.AreEqual(-2.6918937593, Value("io2[a,a,b]"), deltaHere);
+                    Assert.AreEqual(6.5751204301, Value("io2[a,b,a]"), deltaHere);
+                    Assert.AreEqual(5.1167733292, Value("io2[a,b,b]"), deltaHere);
+                    Assert.AreEqual(8.9041498118, Value("io2[b,a,a]"), deltaHere);
+                    Assert.AreEqual(-1.2122560525, Value("io2[b,a,b]"), deltaHere);
+                    Assert.AreEqual(-5.4792702419, Value("io2[b,b,a]"), deltaHere);
+                    Assert.AreEqual(3.7873764826, Value("io2[b,b,b]"), deltaHere);
+                }
             }
         }
 
