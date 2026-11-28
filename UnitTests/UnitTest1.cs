@@ -26859,16 +26859,16 @@ print(df2)
             System.IO.File.WriteAllLines(input1File, lines);
 
             // ---- input2.csv (sums): col sums (dim2) first, as in balance() ----
-            lines = new List<string>() { "dim;element;value" };
-            foreach (string c in cols)
-            {
-                double value = (O.GetIVariableFromString("colsum[" + c + "]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t);
-                lines.Add("dim2;" + c + ";" + value.ToString("G17", inv));
-            }
+            lines = new List<string>() { "dim;element;value" };            
             foreach (string r in rows)
             {
                 double value = (O.GetIVariableFromString("rowsum[" + r + "]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t);
                 lines.Add("dim1;" + r + ";" + value.ToString("G17", inv));
+            }
+            foreach (string c in cols)
+            {
+                double value = (O.GetIVariableFromString("colsum[" + c + "]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t);
+                lines.Add("dim2;" + c + ";" + value.ToString("G17", inv));
             }
             System.IO.File.WriteAllLines(input2File, lines);
 

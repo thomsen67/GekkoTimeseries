@@ -101,7 +101,7 @@ namespace Gekko
     }
 
     /// <summary>
-    /// Options for GRAS (OptimizeGRASLong.OptimizeGRAS() and the numeric Optimize.OptimizeGRASCore()).
+    /// Options for GRAS (Optimize.OptimizeGRASCore()).
     /// </summary>
     public class OptimizeGRASOptions
     {
@@ -112,7 +112,7 @@ namespace Gekko
     }
 
     /// <summary>
-    /// Outcome and statistics of a GRAS run (OptimizeGRASLong.OptimizeGRAS(), Optimize.OptimizeGRASCore()). The object is created there and passed down to the
+    /// Outcome and statistics of a GRAS run (Optimize.OptimizeGRASCore()). The object is created there and passed down to the
     /// step methods, which set the status and update the Newton counters.
     /// </summary>
     public class OptimizeGRASInfo
@@ -123,7 +123,7 @@ namespace Gekko
         public int worst = -1; //constraint that failed (Infeasible/Diverged), otherwise the one with the largest gap (error)
         public EGrasStatus status = EGrasStatus.Ok;
         public string blockProblems = null; //if status = InconsistentBlocks: description of the blocks whose totals do not match
-        public string worstName = null; //the name of constraint 'worst', e.g. "row 'a'" (set by OptimizeGRASLong.OptimizeGRAS())
+        public string worstName = null; //the name of constraint 'worst', e.g. "row 'a'" (set by OptimizeGRASCore())
         public double worstTarget = double.NaN; //its target
         public double worstSum = double.NaN; //its sum (coefficients * final cells)
 
@@ -776,9 +776,9 @@ namespace Gekko
 
         /// <summary>
         /// GRAS for balance(): puts the cells, the row/col sums and the #constraints into long format, the same tables as the csv
-        /// files (input1 = cells, input2 = totals, constraints1 = terms, constraints2 = targets, see OptimizeGRASLong), and calls
-        /// OptimizeGRASLong.OptimizeGRAS(). Rows are dim1 and cols are dim2. The col sums come first in input2, to emulate the
-        /// Gauss GRAS program. #exo (optionally with a factor) and #weights become the exo and weight columns of input1.
+        /// files (input1 = cells, input2 = totals, constraints1 = terms, constraints2 = targets, see OptimizeGRASInput1 etc.), and
+        /// calls OptimizeGRASCore(). Rows are dim1 and cols are dim2. The row sums (dim1) come first in input2, so they are
+        /// adjusted first. #exo (optionally with a factor) and #weights become the exo and weight columns of input1.
         /// </summary>
         private static double[] OptimizeGRAS1(OptimizeCells cells, double[] rowSums, double[] colSums, List<string> rowNames, List<string> colNames, IVariable constraints3, IVariable weights3, IVariable exo3, string period, OptimizerOptions o)
         {
@@ -796,22 +796,22 @@ namespace Gekko
             }
             input1.value = cells.values.ToArray();
 
-            // ---- input2: the col sums (dim2) first, to emulate the Gauss GRAS program, then the row sums (dim1) ----
+            // ---- input2: the row sums (dim1) first, then the col sums (dim2) ----
             OptimizeGRASInput2 input2 = new OptimizeGRASInput2();
-            input2.dim = new int[nj + ni];
-            input2.element = new string[nj + ni];
-            input2.value = new double[nj + ni];
-            for (int j = 0; j < nj; j++)
-            {
-                input2.dim[j] = 2;
-                input2.element[j] = colNames[j];
-                input2.value[j] = colSums[j];
-            }
+            input2.dim = new int[ni + nj];
+            input2.element = new string[ni + nj];
+            input2.value = new double[ni + nj];
             for (int i = 0; i < ni; i++)
             {
-                input2.dim[nj + i] = 1;
-                input2.element[nj + i] = rowNames[i];
-                input2.value[nj + i] = rowSums[i];
+                input2.dim[i] = 1;
+                input2.element[i] = rowNames[i];
+                input2.value[i] = rowSums[i];
+            }
+            for (int j = 0; j < nj; j++)
+            {
+                input2.dim[ni + j] = 2;
+                input2.element[ni + j] = colNames[j];
+                input2.value[ni + j] = colSums[j];
             }
 
             // ---- constraints1 (terms) and constraints2 (targets), from #constraints ----
@@ -928,7 +928,7 @@ namespace Gekko
             options.tol = o.toleranceAbsolute;
             options.dimLabels = new string[] { "row", "col" }; //for messages, e.g. "row 'a'"
             OptimizeGRASInfo info;
-            OptimizeGRASOutput output = OptimizeGRASLong.OptimizeGRAS(input1, input2, constraints1, constraints2, options, out info);
+            OptimizeGRASOutput output = OptimizeGRASCore(input1, input2, constraints1, constraints2, options, out info);
             double[] xResult = output.value; //in the same order as the cells
             string sExtra = null;
             if (nExtraConstraints > 0) sExtra += " with " + nExtraConstraints + " constraint" + G.S(nExtraConstraints);
@@ -1011,13 +1011,18 @@ namespace Gekko
         }
 
         /// <summary>
-        /// GRAS on a table of cells x and a list of linear constraints, taking one constraint at a time. Each constraint gets a
+        /// GRAS on tables in long format, the same as the csv files (see OptimizeGRASInput1 etc.): the cells (input1, with the
+        /// columns dims, value = prior, weight and exo), the totals (input2, may be null), and the extra constraints (constraints1
+        /// with the terms and constraints2 with the targets, both may be null). Returns the balanced cells, in the order of input1.
+        /// The names are translated into cell numbers and a list of linear constraints once, at the start (GRASBuildConstraints()),
+        /// so the iterations only work on numbers. The totals come first (in the order of input2), then the extra constraints.
+        /// GRAS takes one constraint at a time. Each constraint gets a
         /// factor f > 0: cells whose term (coefficient * cell) has the same sign as the target are multiplied by f, cells whose term
         /// has the opposite sign are divided by f, so that the constraint holds. Signs never change, and zeros stay zero.
         /// For row and col sums this is standard GRAS (closed-form factor). For a constraint whose cells have different sizes
         /// (|coefficient| / weight), the closed form is not the exact minimum entropy step, so such constraints get the exact
         /// step from a small Newton solver instead, see GRASPreciseStep().
-        /// exo (may be null): one exogenization factor per cell, between 0 and 1. The part exo[k] * x0[k] of cell k is held
+        /// input1.exo (may be null): one exogenization factor per cell, between 0 and 1. The part exo[k] * x0[k] of cell k is held
         /// fixed: it is subtracted from the targets before balancing, and added back afterwards. The rest, (1 - exo[k]) * x0[k],
         /// is balanced like any other cell. exo[k] = 1: the whole cell is fixed. exo[k] = 0: not exogenized. null: no cells
         /// are exogenized. The constraints given are not changed: the fixed parts are subtracted in a working copy.
@@ -1028,18 +1033,24 @@ namespace Gekko
         /// step) must be &lt; tol first; only then is info.error computed (one extra sweep over the constraints). info.blockProblems: if
         /// status = InconsistentBlocks, a description of the blocks whose totals do not match (see GRASCheckBlocks()). The
         /// block check is done before iterating, and again if the run does not converge.
-        /// weights (may be null): one weight per cell, > 0 (default 1), minimizing sum(weight * |a| * theta(x/a)). In each step a
+        /// input1.weight (may be null): one weight per cell, > 0 (default 1), minimizing sum(weight * |a| * theta(x/a)). In each step a
         /// cell is scaled by exp(+/- size * lambda), with size = |coefficient| / weight (see GRASSize()), so weight > 1: the cell
         /// moves less (weight 2 = half as much in log terms), weight &lt; 1: it moves more (a weight going to infinity amounts
         /// to exo = 1). null: all weights are 1.
         /// </summary>
-        internal static double[] OptimizeGRASCore(double[] x0, List<OptimizeConstraint> constraints, double[] exo, double[] weights, OptimizeGRASOptions options, out OptimizeGRASInfo info)
+        public static OptimizeGRASOutput OptimizeGRASCore(OptimizeGRASInput1 input1, OptimizeGRASInput2 input2, OptimizeGRASConstraints1 constraints1, OptimizeGRASConstraints2 constraints2, OptimizeGRASOptions options, out OptimizeGRASInfo info)
         {
             //
-            // This is the 'real' generic GRAS algorithm, on cell numbers. Called by OptimizeGRASLong.OptimizeGRAS(), which
-            // builds the constraints from the tables in long format (input1, input2, constraints1, constraints2).
+            // This is the 'real' generic GRAS algorithm.
             //
+            if (options == null) options = new OptimizeGRASOptions();
             info = new OptimizeGRASInfo(); //iterations = -1 (failure) until converged, status = Ok
+
+            //From names to numbers, once: the constraints as lists of cell numbers and coefficients (also checks the tables)
+            List<OptimizeConstraint> constraints = GRASBuildConstraints(input1, input2, constraints1, constraints2, options);
+            double[] x0 = input1.value;
+            double[] exo = input1.exo;
+            double[] weights = input1.weight;
             double[] x = (double[])x0.Clone();
 
             //Weights: one per cell, all > 0. If they are all 1, it is the same as no weights (null), and null lets sum
@@ -1155,9 +1166,193 @@ namespace Gekko
             int largest;
             info.error = GRASMaxGap(x, null, constraints, out largest); //fixed parts are included in x now
             if (info.status == EGrasStatus.Ok || info.status == EGrasStatus.InconsistentBlocks) info.worst = largest;
-            return x;
+            if (info.worst >= 0 && info.worst < constraints.Count)
+            {
+                //For messages: the constraint that failed, or the one with the largest gap
+                OptimizeConstraint bad = constraints[info.worst];
+                info.worstName = bad.name;
+                info.worstTarget = bad.target;
+                info.worstSum = GRASSum(x, bad);
+            }
+
+            OptimizeGRASOutput output = new OptimizeGRASOutput();
+            output.dims = input1.dims; //the same cells, in the same order
+            output.value = x;
+            return output;
         }
 
+        private const string grasSep = "\u001f"; //separates the elements of a cell in the internal keys (cannot be part of a name)
+
+        /// <summary>
+        /// Checks the tables, and turns them into a list of linear constraints on the cell numbers (0, 1, ... in the order of
+        /// input1): first the totals (input2, dim = 0, 1, ... for dim1, dim2, ...), then the extra constraints (dim = -1).
+        /// </summary>
+        private static List<OptimizeConstraint> GRASBuildConstraints(OptimizeGRASInput1 input1, OptimizeGRASInput2 input2, OptimizeGRASConstraints1 constraints1, OptimizeGRASConstraints2 constraints2, OptimizeGRASOptions options)
+        {
+            // ---------- input1: the cells ----------
+            if (input1 == null || input1.value == null) new Error("GRAS: input1 (the cells) is missing");
+            if (input1.dims == null || input1.dims.Length == 0) new Error("GRAS: input1 needs at least one dimension (dim1)");
+            int n = input1.value.Length;
+            int nDims = input1.dims.Length;
+            for (int d = 0; d < nDims; d++)
+            {
+                if (input1.dims[d] == null || input1.dims[d].Length != n) new Error("GRAS: input1 dim" + (d + 1) + " must have one element per cell (" + n + ")");
+            }
+            Dictionary<string, int> index = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase); //cell key --> cell number
+            List<HashSet<string>> elements = new List<HashSet<string>>(); //per dimension: the elements seen (in input1 or input2), to catch typos in constraints1
+            for (int d = 0; d < nDims; d++) elements.Add(new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+            for (int k = 0; k < n; k++)
+            {
+                for (int d = 0; d < nDims; d++)
+                {
+                    if (input1.dims[d][k] == null) new Error("GRAS: input1 cell #" + (k + 1) + " has no element in dim" + (d + 1));
+                    elements[d].Add(input1.dims[d][k]);
+                }
+                string key = GRASKey(input1.dims, k);
+                if (index.ContainsKey(key)) new Error("GRAS: input1 has the cell " + GRASCellText(input1.dims, k) + " more than once");
+                index.Add(key, k);
+                if (G.IsNumericalError(input1.value[k])) new Error("GRAS: input1 cell " + GRASCellText(input1.dims, k) + " has a missing value");
+            }
+
+            // ---------- input2: the totals, as sum constraints ----------
+            List<OptimizeConstraint> constraints = new List<OptimizeConstraint>();
+            Dictionary<string, OptimizeConstraint> sums = new Dictionary<string, OptimizeConstraint>(StringComparer.OrdinalIgnoreCase); //dimension + element --> sum constraint
+            bool[] hasSums = new bool[nDims];
+            if (input2 != null)
+            {
+                if (input2.dim == null || input2.element == null || input2.value == null) new Error("GRAS: input2 (the totals) needs dim, element and value");
+                int m = input2.value.Length;
+                if (input2.dim.Length != m || input2.element.Length != m) new Error("GRAS: input2 dim, element and value must have the same length");
+                for (int r = 0; r < m; r++)
+                {
+                    int d = input2.dim[r] - 1;
+                    if (d < 0 || d >= nDims) new Error("GRAS: input2 has a total for dim" + input2.dim[r] + ", but input1 has " + (nDims == 1 ? "only dim1" : "dim1 to dim" + nDims));
+                    string element = input2.element[r];
+                    if (element == null) new Error("GRAS: input2 total #" + (r + 1) + " has no element");
+                    string id = d + grasSep + element;
+                    if (sums.ContainsKey(id)) new Error("GRAS: input2 has the total for " + GRASLabel(options, d) + " '" + element + "' more than once");
+                    if (G.IsNumericalError(input2.value[r])) new Error("GRAS: input2 total for " + GRASLabel(options, d) + " '" + element + "' is missing");
+                    OptimizeConstraint constraint = new OptimizeConstraint();
+                    constraint.name = GRASLabel(options, d) + " '" + element + "'"; //for instance "row 'a'" or "dim1 'a'"
+                    constraint.target = input2.value[r];
+                    constraint.dim = d;
+                    sums.Add(id, constraint);
+                    constraints.Add(constraint);
+                    hasSums[d] = true;
+                    elements[d].Add(element);
+                }
+                //Each cell goes into the total of its element, in each dimension that has totals (cells in input1 order)
+                for (int k = 0; k < n; k++)
+                {
+                    for (int d = 0; d < nDims; d++)
+                    {
+                        if (!hasSums[d]) continue; //no totals in this dimension
+                        OptimizeConstraint constraint;
+                        if (!sums.TryGetValue(d + grasSep + input1.dims[d][k], out constraint)) new Error("GRAS: input2 has no total for " + GRASLabel(options, d) + " '" + input1.dims[d][k] + "' (used by the cell " + GRASCellText(input1.dims, k) + ")");
+                        constraint.cells.Add(k);
+                        constraint.coefficients.Add(1d);
+                    }
+                }
+            }
+
+            // ---------- constraints1 and constraints2: the extra constraints ----------
+            if (constraints1 != null)
+            {
+                if (constraints1.constraint == null || constraints1.dims == null) new Error("GRAS: constraints1 (the terms) needs constraint and dim1, dim2, ...");
+                int m = constraints1.constraint.Length;
+                if (constraints1.dims.Length != nDims) new Error("GRAS: constraints1 has " + constraints1.dims.Length + " dimension" + (constraints1.dims.Length == 1 ? "" : "s") + ", input1 has " + nDims);
+                for (int d = 0; d < nDims; d++)
+                {
+                    if (constraints1.dims[d] == null || constraints1.dims[d].Length != m) new Error("GRAS: constraints1 dim" + (d + 1) + " must have one element per term (" + m + ")");
+                }
+                if (constraints1.coef != null && constraints1.coef.Length != m) new Error("GRAS: constraints1 coef must have one value per term (" + m + ")");
+                List<string> names = new List<string>(); //in order of first appearance
+                Dictionary<string, Dictionary<int, double>> terms = new Dictionary<string, Dictionary<int, double>>(StringComparer.OrdinalIgnoreCase); //name --> (cell number --> coefficient)
+                for (int r = 0; r < m; r++)
+                {
+                    string name = constraints1.constraint[r];
+                    if (name == null) new Error("GRAS: constraints1 term #" + (r + 1) + " has no constraint name");
+                    Dictionary<int, double> coefficients;
+                    if (!terms.TryGetValue(name, out coefficients))
+                    {
+                        coefficients = new Dictionary<int, double>();
+                        terms.Add(name, coefficients);
+                        names.Add(name);
+                    }
+                    for (int d = 0; d < nDims; d++)
+                    {
+                        string e = constraints1.dims[d][r];
+                        if (e == null || !elements[d].Contains(e)) new Error("GRAS: constraints1, constraint '" + name + "': unknown " + GRASLabel(options, d) + " '" + e + "'");
+                    }
+                    double coef = constraints1.coef == null ? 1d : constraints1.coef[r];
+                    if (G.IsNumericalError(coef)) new Error("GRAS: constraints1, constraint '" + name + "': missing coefficient for the cell " + GRASCellText(constraints1.dims, r));
+                    int k;
+                    if (!index.TryGetValue(GRASKey(constraints1.dims, r), out k)) continue; //a non-existing cell is 0 and stays 0, so it does not matter
+                    double d0;
+                    coefficients.TryGetValue(k, out d0);
+                    coefficients[k] = d0 + coef;
+                }
+
+                Dictionary<string, double> targets = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+                if (constraints2 != null)
+                {
+                    if (constraints2.constraint == null || constraints2.value == null || constraints2.constraint.Length != constraints2.value.Length) new Error("GRAS: constraints2 (the targets) needs constraint and value, with the same length");
+                    for (int r = 0; r < constraints2.value.Length; r++)
+                    {
+                        string name = constraints2.constraint[r];
+                        if (name == null || !terms.ContainsKey(name)) new Error("GRAS: constraints2 has a target for the constraint '" + name + "', which is not in constraints1");
+                        if (targets.ContainsKey(name)) new Error("GRAS: constraints2 has the target for the constraint '" + name + "' more than once");
+                        if (G.IsNumericalError(constraints2.value[r])) new Error("GRAS: constraints2, the target for the constraint '" + name + "' is missing");
+                        targets.Add(name, constraints2.value[r]);
+                    }
+                }
+
+                foreach (string name in names)
+                {
+                    OptimizeConstraint constraint = new OptimizeConstraint();
+                    constraint.name = "constraint '" + name + "'";
+                    double target;
+                    targets.TryGetValue(name, out target); //0 if not given, as in balance()
+                    constraint.target = target;
+                    foreach (KeyValuePair<int, double> kvp in terms[name])
+                    {
+                        if (kvp.Value == 0d) continue; //coefficient 0: the cell is not part of the constraint
+                        constraint.cells.Add(kvp.Key);
+                        constraint.coefficients.Add(kvp.Value);
+                    }
+                    constraints.Add(constraint); //dim = -1
+                }
+            }
+            else if (constraints2 != null)
+            {
+                new Error("GRAS: constraints2 (the targets) needs constraints1 (the terms)");
+            }
+
+            return constraints;
+        }
+
+        /// <summary>
+        /// The label of dimension d (0-based) in messages: from options.dimLabels if given (e.g. "row"), else "dim1", "dim2", ...
+        /// </summary>
+        private static string GRASLabel(OptimizeGRASOptions options, int d)
+        {
+            if (options != null && options.dimLabels != null && d < options.dimLabels.Length && options.dimLabels[d] != null) return options.dimLabels[d];
+            return "dim" + (d + 1);
+        }
+
+        private static string GRASKey(string[][] dims, int k)
+        {
+            string[] key = new string[dims.Length];
+            for (int d = 0; d < dims.Length; d++) key[d] = dims[d][k];
+            return string.Join(grasSep, key);
+        }
+
+        private static string GRASCellText(string[][] dims, int k)
+        {
+            string[] key = new string[dims.Length];
+            for (int d = 0; d < dims.Length; d++) key[d] = dims[d][k];
+            return "[" + string.Join(",", key) + "]";
+        }
         /// <summary>
         /// Connected-components check (as in the Python GRAS package). Sum constraints (rows, cols, ...) that are linked through
         /// non-zero cells form blocks: each block is a separate balancing problem, because its cells only appear in the block's
@@ -1667,7 +1862,7 @@ namespace Gekko
     // ======================================================================================================================
     // GRAS in long format. The classes below are the tables of the csv files, with one array per csv column (one entry per
     // line). The dimension columns dim1, dim2, ... are the arrays dims[0], dims[1], ... (one string per line).
-    // OptimizeGRASLong.OptimizeGRAS() takes these tables directly; OptimizeGRASCsv reads and writes them as csv files.
+    // Optimize.OptimizeGRASCore() takes these tables directly; OptimizeGRASCsv reads and writes them as csv files.
     // ======================================================================================================================
 
     /// <summary>
@@ -1684,7 +1879,7 @@ namespace Gekko
 
     /// <summary>
     /// input2 (input2.csv: dim;element;value): the totals. Each entry says that the cells whose element in dimension dim is
-    /// 'element' must sum to 'value'. The totals are taken in this order (balance() puts the col sums first).
+    /// 'element' must sum to 'value'. The totals are taken in this order (balance() puts the row sums, dim1, first).
     /// </summary>
     public class OptimizeGRASInput2
     {
@@ -1725,212 +1920,6 @@ namespace Gekko
     }
 
     /// <summary>
-    /// GRAS on tables in long format (see OptimizeGRASInput1 etc.). Translates the names into cell numbers and linear
-    /// constraints once, and then calls the numeric GRAS algorithm, Optimize.OptimizeGRASCore().
-    /// </summary>
-    public static class OptimizeGRASLong
-    {
-        private const string sep = "\u001f"; //separates the elements of a cell in the internal keys (cannot be part of a name)
-
-        /// <summary>
-        /// GRAS with the cells (input1), the totals (input2, may be null), and the extra constraints (constraints1 with the
-        /// terms and constraints2 with the targets, both may be null). Returns the balanced cells. info: the outcome (status,
-        /// iterations, error, ...), see OptimizeGRASInfo. options may be null (defaults).
-        /// </summary>
-        public static OptimizeGRASOutput OptimizeGRAS(OptimizeGRASInput1 input1, OptimizeGRASInput2 input2, OptimizeGRASConstraints1 constraints1, OptimizeGRASConstraints2 constraints2, OptimizeGRASOptions options, out OptimizeGRASInfo info)
-        {
-            if (options == null) options = new OptimizeGRASOptions();
-            List<OptimizeConstraint> constraints = BuildConstraints(input1, input2, constraints1, constraints2, options);
-            double[] x = Optimize.OptimizeGRASCore(input1.value, constraints, input1.exo, input1.weight, options, out info);
-            if (info.worst >= 0 && info.worst < constraints.Count)
-            {
-                //For messages: the constraint that failed, or the one with the largest gap
-                OptimizeConstraint c = constraints[info.worst];
-                info.worstName = c.name;
-                info.worstTarget = c.target;
-                double sum = 0d;
-                for (int i = 0; i < c.cells.Count; i++) sum += c.coefficients[i] * x[c.cells[i]];
-                info.worstSum = sum;
-            }
-            OptimizeGRASOutput output = new OptimizeGRASOutput();
-            output.dims = input1.dims;
-            output.value = x;
-            return output;
-        }
-
-        /// <summary>
-        /// Checks the tables, and turns them into a list of linear constraints on the cell numbers (0, 1, ... in the order of
-        /// input1): first the totals (input2, dim = 0, 1, ... for dim1, dim2, ...), then the extra constraints (dim = -1).
-        /// </summary>
-        internal static List<OptimizeConstraint> BuildConstraints(OptimizeGRASInput1 input1, OptimizeGRASInput2 input2, OptimizeGRASConstraints1 constraints1, OptimizeGRASConstraints2 constraints2, OptimizeGRASOptions options)
-        {
-            // ---------- input1: the cells ----------
-            if (input1 == null || input1.value == null) new Error("GRAS: input1 (the cells) is missing");
-            if (input1.dims == null || input1.dims.Length == 0) new Error("GRAS: input1 needs at least one dimension (dim1)");
-            int n = input1.value.Length;
-            int nDims = input1.dims.Length;
-            for (int d = 0; d < nDims; d++)
-            {
-                if (input1.dims[d] == null || input1.dims[d].Length != n) new Error("GRAS: input1 dim" + (d + 1) + " must have one element per cell (" + n + ")");
-            }
-            Dictionary<string, int> index = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase); //cell key --> cell number
-            List<HashSet<string>> elements = new List<HashSet<string>>(); //per dimension: the elements seen (in input1 or input2), to catch typos in constraints1
-            for (int d = 0; d < nDims; d++) elements.Add(new HashSet<string>(StringComparer.OrdinalIgnoreCase));
-            for (int k = 0; k < n; k++)
-            {
-                for (int d = 0; d < nDims; d++)
-                {
-                    if (input1.dims[d][k] == null) new Error("GRAS: input1 cell #" + (k + 1) + " has no element in dim" + (d + 1));
-                    elements[d].Add(input1.dims[d][k]);
-                }
-                string key = Key(input1.dims, k);
-                if (index.ContainsKey(key)) new Error("GRAS: input1 has the cell " + CellText(input1.dims, k) + " more than once");
-                index.Add(key, k);
-                if (G.IsNumericalError(input1.value[k])) new Error("GRAS: input1 cell " + CellText(input1.dims, k) + " has a missing value");
-            }
-
-            // ---------- input2: the totals, as sum constraints ----------
-            List<OptimizeConstraint> constraints = new List<OptimizeConstraint>();
-            Dictionary<string, OptimizeConstraint> sums = new Dictionary<string, OptimizeConstraint>(StringComparer.OrdinalIgnoreCase); //dimension + element --> sum constraint
-            bool[] hasSums = new bool[nDims];
-            if (input2 != null)
-            {
-                if (input2.dim == null || input2.element == null || input2.value == null) new Error("GRAS: input2 (the totals) needs dim, element and value");
-                int m = input2.value.Length;
-                if (input2.dim.Length != m || input2.element.Length != m) new Error("GRAS: input2 dim, element and value must have the same length");
-                for (int r = 0; r < m; r++)
-                {
-                    int d = input2.dim[r] - 1;
-                    if (d < 0 || d >= nDims) new Error("GRAS: input2 has a total for dim" + input2.dim[r] + ", but input1 has " + (nDims == 1 ? "only dim1" : "dim1 to dim" + nDims));
-                    string element = input2.element[r];
-                    if (element == null) new Error("GRAS: input2 total #" + (r + 1) + " has no element");
-                    string id = d + sep + element;
-                    if (sums.ContainsKey(id)) new Error("GRAS: input2 has the total for " + Label(options, d) + " '" + element + "' more than once");
-                    if (G.IsNumericalError(input2.value[r])) new Error("GRAS: input2 total for " + Label(options, d) + " '" + element + "' is missing");
-                    OptimizeConstraint constraint = new OptimizeConstraint();
-                    constraint.name = Label(options, d) + " '" + element + "'"; //for instance "row 'a'" or "dim1 'a'"
-                    constraint.target = input2.value[r];
-                    constraint.dim = d;
-                    sums.Add(id, constraint);
-                    constraints.Add(constraint);
-                    hasSums[d] = true;
-                    elements[d].Add(element);
-                }
-                //Each cell goes into the total of its element, in each dimension that has totals (cells in input1 order)
-                for (int k = 0; k < n; k++)
-                {
-                    for (int d = 0; d < nDims; d++)
-                    {
-                        if (!hasSums[d]) continue; //no totals in this dimension
-                        OptimizeConstraint constraint;
-                        if (!sums.TryGetValue(d + sep + input1.dims[d][k], out constraint)) new Error("GRAS: input2 has no total for " + Label(options, d) + " '" + input1.dims[d][k] + "' (used by the cell " + CellText(input1.dims, k) + ")");
-                        constraint.cells.Add(k);
-                        constraint.coefficients.Add(1d);
-                    }
-                }
-            }
-
-            // ---------- constraints1 and constraints2: the extra constraints ----------
-            if (constraints1 != null)
-            {
-                if (constraints1.constraint == null || constraints1.dims == null) new Error("GRAS: constraints1 (the terms) needs constraint and dim1, dim2, ...");
-                int m = constraints1.constraint.Length;
-                if (constraints1.dims.Length != nDims) new Error("GRAS: constraints1 has " + constraints1.dims.Length + " dimension" + (constraints1.dims.Length == 1 ? "" : "s") + ", input1 has " + nDims);
-                for (int d = 0; d < nDims; d++)
-                {
-                    if (constraints1.dims[d] == null || constraints1.dims[d].Length != m) new Error("GRAS: constraints1 dim" + (d + 1) + " must have one element per term (" + m + ")");
-                }
-                if (constraints1.coef != null && constraints1.coef.Length != m) new Error("GRAS: constraints1 coef must have one value per term (" + m + ")");
-                List<string> names = new List<string>(); //in order of first appearance
-                Dictionary<string, Dictionary<int, double>> terms = new Dictionary<string, Dictionary<int, double>>(StringComparer.OrdinalIgnoreCase); //name --> (cell number --> coefficient)
-                for (int r = 0; r < m; r++)
-                {
-                    string name = constraints1.constraint[r];
-                    if (name == null) new Error("GRAS: constraints1 term #" + (r + 1) + " has no constraint name");
-                    Dictionary<int, double> coefficients;
-                    if (!terms.TryGetValue(name, out coefficients))
-                    {
-                        coefficients = new Dictionary<int, double>();
-                        terms.Add(name, coefficients);
-                        names.Add(name);
-                    }
-                    for (int d = 0; d < nDims; d++)
-                    {
-                        string e = constraints1.dims[d][r];
-                        if (e == null || !elements[d].Contains(e)) new Error("GRAS: constraints1, constraint '" + name + "': unknown " + Label(options, d) + " '" + e + "'");
-                    }
-                    double coef = constraints1.coef == null ? 1d : constraints1.coef[r];
-                    if (G.IsNumericalError(coef)) new Error("GRAS: constraints1, constraint '" + name + "': missing coefficient for the cell " + CellText(constraints1.dims, r));
-                    int k;
-                    if (!index.TryGetValue(Key(constraints1.dims, r), out k)) continue; //a non-existing cell is 0 and stays 0, so it does not matter
-                    double d0;
-                    coefficients.TryGetValue(k, out d0);
-                    coefficients[k] = d0 + coef;
-                }
-
-                Dictionary<string, double> targets = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-                if (constraints2 != null)
-                {
-                    if (constraints2.constraint == null || constraints2.value == null || constraints2.constraint.Length != constraints2.value.Length) new Error("GRAS: constraints2 (the targets) needs constraint and value, with the same length");
-                    for (int r = 0; r < constraints2.value.Length; r++)
-                    {
-                        string name = constraints2.constraint[r];
-                        if (name == null || !terms.ContainsKey(name)) new Error("GRAS: constraints2 has a target for the constraint '" + name + "', which is not in constraints1");
-                        if (targets.ContainsKey(name)) new Error("GRAS: constraints2 has the target for the constraint '" + name + "' more than once");
-                        if (G.IsNumericalError(constraints2.value[r])) new Error("GRAS: constraints2, the target for the constraint '" + name + "' is missing");
-                        targets.Add(name, constraints2.value[r]);
-                    }
-                }
-
-                foreach (string name in names)
-                {
-                    OptimizeConstraint constraint = new OptimizeConstraint();
-                    constraint.name = "constraint '" + name + "'";
-                    double target;
-                    targets.TryGetValue(name, out target); //0 if not given, as in balance()
-                    constraint.target = target;
-                    foreach (KeyValuePair<int, double> kvp in terms[name])
-                    {
-                        if (kvp.Value == 0d) continue; //coefficient 0: the cell is not part of the constraint
-                        constraint.cells.Add(kvp.Key);
-                        constraint.coefficients.Add(kvp.Value);
-                    }
-                    constraints.Add(constraint); //dim = -1
-                }
-            }
-            else if (constraints2 != null)
-            {
-                new Error("GRAS: constraints2 (the targets) needs constraints1 (the terms)");
-            }
-
-            return constraints;
-        }
-
-        /// <summary>
-        /// The label of dimension d (0-based) in messages: from options.dimLabels if given (e.g. "row"), else "dim1", "dim2", ...
-        /// </summary>
-        private static string Label(OptimizeGRASOptions options, int d)
-        {
-            if (options != null && options.dimLabels != null && d < options.dimLabels.Length && options.dimLabels[d] != null) return options.dimLabels[d];
-            return "dim" + (d + 1);
-        }
-
-        private static string Key(string[][] dims, int k)
-        {
-            string[] key = new string[dims.Length];
-            for (int d = 0; d < dims.Length; d++) key[d] = dims[d][k];
-            return string.Join(sep, key);
-        }
-
-        private static string CellText(string[][] dims, int k)
-        {
-            string[] key = new string[dims.Length];
-            for (int d = 0; d < dims.Length; d++) key[d] = dims[d][k];
-            return "[" + string.Join(",", key) + "]";
-        }
-    }
-
-    /// <summary>
     /// Csv files for GRAS in long format. Fields are separated by ';', the first line of each file is a header, and numbers use
     /// '.' as decimal separator. Names are case-insensitive. Each file is read into the class with the same name (one array per
     /// column), see OptimizeGRASInput1 etc.:
@@ -1956,7 +1945,7 @@ namespace Gekko
             OptimizeGRASConstraints1 constraints1 = constraints1File == null ? null : ReadConstraints1(constraints1File);
             OptimizeGRASConstraints2 constraints2 = constraints2File == null ? null : ReadConstraints2(constraints2File);
             OptimizeGRASInfo info;
-            OptimizeGRASOutput output = OptimizeGRASLong.OptimizeGRAS(input1, input2, constraints1, constraints2, options, out info);
+            OptimizeGRASOutput output = Optimize.OptimizeGRASCore(input1, input2, constraints1, constraints2, options, out info);
             if (outputFile != null) WriteOutput(outputFile, output);
             return info;
         }
