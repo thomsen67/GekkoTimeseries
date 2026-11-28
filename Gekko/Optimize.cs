@@ -117,8 +117,8 @@ namespace Gekko
     public class OptimizeGRASInfo
     {
         public int iterations = -1; //passes over all constraints until convergence (error2 < tol), -1 if not converged (signals failure)
-        public double error = double.NaN; //internal: largest abs gap in the last pass (working constraints, measured before each step). Only a cheap pre-test for convergence
-        public double error2 = double.NaN; //the real error, reported as 'error': largest abs gap of the final cells (fixed parts included) in the constraints as given
+        public double errorCheap = double.NaN; //internal: largest abs gap in the last pass (working constraints, measured before each step). Only a cheap pre-test for convergence
+        public double error = double.NaN; //the real error, reported as 'error': largest abs gap of the final cells (fixed parts included) in the constraints as given
         public int worst = -1; //constraint that failed (Infeasible/Diverged), otherwise the one with the largest gap (error2)
         public EGrasStatus status = EGrasStatus.Ok;
         public string blockProblems = null; //if status = InconsistentBlocks: description of the blocks whose totals do not match
@@ -915,8 +915,8 @@ namespace Gekko
             {
                 new Error("Optimization " + period + " (" + o.type + ") failed on " + ni + "x" + nj + " cells" + sExtra + ": " + info.blockProblems);
             }
-            if (info.iterations == -1) new Error("Optimization " + period + " (" + o.type + ") failed on " + ni + "x" + nj + " cells" + sExtra + " using " + o.rasGrasMaxIterations + " iteration" + G.S(o.rasGrasMaxIterations) + " with error " + info.error2.ToString("G8") + " (largest gap in " + constraints[info.worst].name + ") in " + G.Seconds(t3));
-            G.Writeln2("Optimized " + period + " (" + o.type + ") " + ni + "x" + nj + " cells" + sExtra + " using " + info.iterations + " iteration" + G.S(info.iterations) + " with error " + info.error2.ToString("G8") + " in " + G.Seconds(t3));
+            if (info.iterations == -1) new Error("Optimization " + period + " (" + o.type + ") failed on " + ni + "x" + nj + " cells" + sExtra + " using " + o.rasGrasMaxIterations + " iteration" + G.S(o.rasGrasMaxIterations) + " with error " + info.error.ToString("G8") + " (largest gap in " + constraints[info.worst].name + ") in " + G.Seconds(t3));
+            G.Writeln2("Optimized " + period + " (" + o.type + ") " + ni + "x" + nj + " cells" + sExtra + " using " + info.iterations + " iteration" + G.S(info.iterations) + " with error " + info.error.ToString("G8") + " in " + G.Seconds(t3));
             return xResult;
         }
 
@@ -1090,7 +1090,7 @@ namespace Gekko
 
             for (int iter = 0; info.status == EGrasStatus.Ok && iter < options.iterMax; iter++)
             {
-                double error = 0d;
+                double errorCheap = 0d;
                 for (int c = 0; c < work.Count; c++)
                 {
                     double gap = GRASScaleConstraint(x, work[c], weights, options, info);
@@ -1099,18 +1099,18 @@ namespace Gekko
                         info.worst = c;
                         break;
                     }
-                    error = Math.Max(error, Math.Abs(gap));
+                    errorCheap = Math.Max(errorCheap, Math.Abs(gap));
                 }
-                info.error = error;
+                info.errorCheap = errorCheap;
                 if (info.status != EGrasStatus.Ok) break; //no point in going on
-                if (error < options.tol && iter >= options.iterMin)
+                if (errorCheap < options.tol && iter >= options.iterMin)
                 {
                     //The cheap test passed (gaps seen during the pass, before each step). Now the real test: the gaps after the
                     //pass, in the constraints as given, with the fixed parts included. This gives exactly the same numbers as
                     //error2 computed below, after the fixed parts are added back.
                     int largestNow;
-                    info.error2 = GRASMaxGap(x, fixedPart, constraints, out largestNow);
-                    if (info.error2 < options.tol)
+                    info.error = GRASMaxGap(x, fixedPart, constraints, out largestNow);
+                    if (info.error < options.tol)
                     {
                         info.iterations = iter + 1;
                         break;
@@ -1132,7 +1132,7 @@ namespace Gekko
             }
 
             int largest;
-            info.error2 = GRASMaxGap(x, null, constraints, out largest); //fixed parts are included in x now
+            info.error = GRASMaxGap(x, null, constraints, out largest); //fixed parts are included in x now
             if (info.status == EGrasStatus.Ok || info.status == EGrasStatus.InconsistentBlocks) info.worst = largest;
             return x;
         }

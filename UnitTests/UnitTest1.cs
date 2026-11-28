@@ -26178,7 +26178,7 @@ print(df2)
                 I("rowsum[a]= 15;"); I("rowsum[b]= 26;"); I("rowsum[c]= -1;");
                 I("colsum = series(1);");
                 I("colsum[a]= 9;"); I("colsum[b]= 16;"); I("colsum[c]= 17;"); I("colsum[d]= -2;");
-                if (sign == 1) Helper_Negate("io", "rowsum", "colsum");                
+                if (sign == 1) Helper_Negate("io", "rowsum", "colsum");
                 I("io2 = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras'));");
                 if (sign == 1) Helper_Negate("io2");
                 I("prt <n> io2;");
@@ -26246,10 +26246,10 @@ print(df2)
             I("prt <n> io2;");
             Assert.AreEqual(11.464823d, (O.GetIVariableFromString("io2[a,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
             Assert.AreEqual(6.019849d, (O.GetIVariableFromString("io2[a,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
-            Assert.AreEqual(0.515329d, (O.GetIVariableFromString("io2[a,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);            
+            Assert.AreEqual(0.515329d, (O.GetIVariableFromString("io2[a,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
             Assert.AreEqual(5.002140d, (O.GetIVariableFromString("io2[b,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
             Assert.AreEqual(0.000000d, (O.GetIVariableFromString("io2[b,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
-            Assert.AreEqual(2.997860d, (O.GetIVariableFromString("io2[b,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);            
+            Assert.AreEqual(2.997860d, (O.GetIVariableFromString("io2[b,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
             Assert.AreEqual(2.533038d, (O.GetIVariableFromString("io2[c,a]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
             Assert.AreEqual(7.980151d, (O.GetIVariableFromString("io2[c,b]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
             Assert.AreEqual(-3.513189d, (O.GetIVariableFromString("io2[c,c]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(new GekkoTime(EFreq.A, 2020, 1)), deltaHere);
@@ -26290,14 +26290,14 @@ print(df2)
             //TODO TODO TODO
             //TODO TODO TODO
             //TODO TODO TODO
-            FAIL("io2 = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras'));");           
+            FAIL("io2 = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras'));");
         }
 
         [TestMethod]
         public void _Test_Balance7()
         {
             //Test of independent blocks with non-consistent row/coltotals (for the blocks)
-            Globals.unitTestScreenOutput.Clear();            
+            Globals.unitTestScreenOutput.Clear();
             int year = 2020;
             List<string> rows = new List<string>() { "a", "b", "c", "d" };
             List<string> cols = new List<string>() { "a", "b", "c", "d" };
@@ -26317,6 +26317,43 @@ print(df2)
             FAIL("io2 = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'gras'));");
             string s = System.Text.RegularExpressions.Regex.Replace(Globals.unitTestScreenOutput.ToString(), @"\s+", " ");
             Assert.IsTrue(s.Contains("fall into 2 independent blocks (linked through non-zero cells"));
+        }
+
+        public void _Test_Balance8()
+        {
+            double deltaHere = 0.0001d;  //!! adjust this if convergence criteria change!!
+            int year = 2020;
+            double sum = 6d;
+            List<string> dim1 = new List<string>() { "a", "b" };
+            List<string> dim2 = new List<string>() { "a", "b" };
+            List<string> dim3 = new List<string>() { "a", "b" };
+            for (int sign = 0; sign < 2; sign++)
+            {
+                I("reset;");
+                I("time " + year + " " + year + ";");
+                I("io = series(3);");
+                I("#dim1names = " + Stringlist.GetListWithCommas(dim1) + ";");
+                I("#dim2names = " + Stringlist.GetListWithCommas(dim2) + ";");
+                I("#dim3names = " + Stringlist.GetListWithCommas(dim3) + ";");
+
+                I("io[a,a,a] = 1;"); I("io[a,a,b] = -2;");
+                I("io[a,b,a] = 5;"); I("io[a,b,b] = 6;");
+                I("io[b,a,a] = 7;"); I("io[b,a,b] = -1;");
+                I("io[b,b,a] = -8;"); I("io[b,b,b] = 4;");
+
+                I("dim1sum = series(1);");
+                I("dim1sum[a]= 87;"); I("dim1sum[b]= 147;");
+
+
+                if (sign == 1)
+                {
+                    Helper_Negate("io", "rowsum", "colsum");
+                }
+
+                I("io0a_ras = balance(io, rowsum, colsum, #rownames, #colnames, (%type = 'ras'));");
+                if (sign == 1) Helper_Negate("io0a_ras");
+                I("prt <n> io0a_ras;");
+            }
         }
 
         /// <summary>
@@ -26844,7 +26881,7 @@ print(df2)
             OptimizeGRASInfo info = OptimizeGRASCsv.Run(input1File, input2File, constraints1File, constraints2File, outputFile, options);
             Assert.AreEqual(EGrasStatus.Ok, info.status);
             Assert.IsTrue(info.iterations > 0);
-            Assert.IsTrue(info.error2 < options.tol);
+            Assert.IsTrue(info.error < options.tol);
             Assert.IsTrue(info.newtonSolves > 0); //the weights and 3*[b,d] + 2*[c,d] need Newton steps
 
             // ---- read output.csv back, and compare with io0e_gras ----
