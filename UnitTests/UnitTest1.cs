@@ -26352,15 +26352,17 @@ print(df2)
                 I("dim3sum = series(1);"); I("dim3sum[a] = 11;"); I("dim3sum[b] = 5;");  //sums of io[*,*,a] and io[*,*,b]
 
                 if (sign == 0)
-                {                                        
+                {
                     I("io2 = balance(io, (dim1sum, dim2sum, dim3sum), (#dim1names, #dim2names, #dim3names), (%type = 'gras', %tol = 0.0000000001));");
                 }
                 else
                 {
-                    // ---- with io[a,a,a] exogenized ----
+                    // ---- with io[a,a,a] exogenized, weight 2 on io[a,a,b], and the constraint 2*[a,b,a] + 3*[a,b,b] = 27 (remember 27 gets signflipped here)
                     I("#exo = (('a','a','a'),);");
+                    I("#weights = (('a','a','b', 2),);");
+                    I("#constraints = ( ( ('a','b','a', 2), ('a','b','b', 3), -27 ), );");
                     Helper_Negate("io", "dim1sum", "dim2sum", "dim3sum");
-                    I("io2 = balance(io, (dim1sum, dim2sum, dim3sum), (#dim1names, #dim2names, #dim3names), (%type = 'gras', #exo = #exo, %tol = 0.0000000001));");
+                    I("io2 = balance(io, (dim1sum, dim2sum, dim3sum), (#dim1names, #dim2names, #dim3names), (%type = 'gras', #exo = #exo, #weights = #weights, #constraints = #constraints, %tol = 0.0000000001));");
                     Helper_Negate("io2");
                 }
 
@@ -26380,13 +26382,14 @@ print(df2)
                 else
                 {
                     Assert.AreEqual(1d, Value("io2[a,a,a]"), deltaHere); //fixed
-                    Assert.AreEqual(-2.6918937593, Value("io2[a,a,b]"), deltaHere);
-                    Assert.AreEqual(6.5751204301, Value("io2[a,b,a]"), deltaHere);
-                    Assert.AreEqual(5.1167733292, Value("io2[a,b,b]"), deltaHere);
-                    Assert.AreEqual(8.9041498118, Value("io2[b,a,a]"), deltaHere);
-                    Assert.AreEqual(-1.2122560525, Value("io2[b,a,b]"), deltaHere);
-                    Assert.AreEqual(-5.4792702419, Value("io2[b,b,a]"), deltaHere);
-                    Assert.AreEqual(3.7873764826, Value("io2[b,b,b]"), deltaHere);
+                    Assert.AreEqual(-2.2157589153, Value("io2[a,a,b]"), deltaHere); //weight 2: moves less
+                    Assert.AreEqual(6.6472767460, Value("io2[a,b,a]"), deltaHere);
+                    Assert.AreEqual(4.5684821693, Value("io2[a,b,b]"), deltaHere);
+                    Assert.AreEqual(8.5103775744, Value("io2[b,a,a]"), deltaHere);
+                    Assert.AreEqual(-1.2946186590, Value("io2[b,a,b]"), deltaHere);
+                    Assert.AreEqual(-5.1576543204, Value("io2[b,b,a]"), deltaHere);
+                    Assert.AreEqual(3.9418954050, Value("io2[b,b,b]"), deltaHere);
+                    Assert.AreEqual(27d, 2d * Value("io2[a,b,a]") + 3d * Value("io2[a,b,b]"), deltaHere); //the constraint
                 }
             }
         }
