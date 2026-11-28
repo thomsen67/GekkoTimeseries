@@ -1053,7 +1053,7 @@ namespace Gekko
             double[] exo = GRASCheckExo(input1.exo, input1.value.Length); //null if nothing is exogenized
             double[] exoPart = GRASExoPart(input1.value, exo); //exo * x0: held fixed (null if nothing is exogenized)
             double[] x = GRASFreePart(input1.value, exoPart); //x = x0 - exoPart (a new array). Note that near the end, exoPart is added back!
-            List<OptimizeConstraint> constraintsWithoutExo = GRASWorkConstraints(constraints, exo, exoPart); //with the fixed parts subtracted from the targets
+            List<OptimizeConstraint> constraintsWithoutExo = GRASConstraintsWithoutExo(constraints, exo, exoPart); //with the exo parts subtracted from the targets
 
             //Blocks whose totals do not match, seen already in the start values: no point in iterating
             info.blockProblems = GRASCheckBlocks(x, constraintsWithoutExo, options);
@@ -1077,8 +1077,8 @@ namespace Gekko
                 if (errorCheap < options.tol && iter >= options.iterMin)
                 {
                     //The cheap test passed (gaps seen during the pass, before each step). Now the real test: the gaps after the
-                    //pass, in the constraints as given, with the fixed parts included. This gives exactly the same numbers as
-                    //the error computed below, after the fixed parts are added back.
+                    //pass, in the constraints as given, with the exo parts included. This gives exactly the same numbers as
+                    //the error computed below, after the exo parts are added back.
                     double[] gapsNow = GRASGaps(x, exoPart, constraints);
                     int largestNow = GRASArgMax(gapsNow);
                     info.error = largestNow < 0 ? 0d : gapsNow[largestNow];
@@ -1100,10 +1100,10 @@ namespace Gekko
 
             if (exoPart != null)
             {
-                for (int k = 0; k < x.Length; k++) x[k] += exoPart[k]; //add the fixed parts back
+                for (int k = 0; k < x.Length; k++) x[k] += exoPart[k]; //add the exo parts back
             }
 
-            double[] gaps = GRASGaps(x, null, constraints); //fixed parts are included in x now
+            double[] gaps = GRASGaps(x, null, constraints); //exo parts are included in x now
             int largest = GRASArgMax(gaps);
             info.error = largest < 0 ? 0d : gaps[largest];
             if (info.status == EGrasStatus.Ok || info.status == EGrasStatus.InconsistentBlocks) info.worst = largest;
@@ -1158,42 +1158,42 @@ namespace Gekko
         }
 
         /// <summary>
-        /// The part of each cell that is held fixed: fixedPart[k] = exo[k] * x0[k] (0 if the cell is not exogenized).
+        /// The part of each cell that is held fixed: exoPart[k] = exo[k] * x0[k] (0 if the cell is not exogenized).
         /// null if exo is null.
         /// </summary>
         private static double[] GRASExoPart(double[] x0, double[] exo)
         {
             if (exo == null) return null;
-            double[] fixedPart = new double[x0.Length];
+            double[] exoPart = new double[x0.Length];
             for (int k = 0; k < x0.Length; k++)
             {
-                if (exo[k] != 0d) fixedPart[k] = exo[k] * x0[k];
+                if (exo[k] != 0d) exoPart[k] = exo[k] * x0[k];
             }
-            return fixedPart;
+            return exoPart;
         }
 
         /// <summary>
-        /// The part of each cell that is balanced: x0[k] - fixedPart[k] (0 for a fully exogenized cell). Always a new array, so
-        /// x0 is not changed by the iterations. fixedPart may be null.
+        /// The part of each cell that is balanced: x0[k] - exoPart[k] (0 for a fully exogenized cell). Always a new array, so
+        /// x0 is not changed by the iterations. exoPart may be null.
         /// </summary>
-        private static double[] GRASFreePart(double[] x0, double[] fixedPart)
+        private static double[] GRASFreePart(double[] x0, double[] exoPart)
         {
             double[] x = (double[])x0.Clone();
-            if (fixedPart != null)
+            if (exoPart != null)
             {
-                for (int k = 0; k < x.Length; k++) x[k] = x0[k] - fixedPart[k];
+                for (int k = 0; k < x.Length; k++) x[k] = x0[k] - exoPart[k];
             }
             return x;
         }
 
         /// <summary>
         /// The working constraints: the constraints with the fixed parts subtracted from the targets, and without the fully
-        /// exogenized cells (exo = 1), which have nothing left to balance. If nothing is exogenized (fixedPart = null), these are
+        /// exogenized cells (exo = 1), which have nothing left to balance. If nothing is exogenized (exoPart = null), these are
         /// just the constraints given. The constraints given are not changed.
         /// </summary>
-        private static List<OptimizeConstraint> GRASWorkConstraints(List<OptimizeConstraint> constraints, double[] exo, double[] fixedPart)
+        private static List<OptimizeConstraint> GRASConstraintsWithoutExo(List<OptimizeConstraint> constraints, double[] exo, double[] exoPart)
         {
-            if (fixedPart == null) return constraints;
+            if (exoPart == null) return constraints;
             List<OptimizeConstraint> work = new List<OptimizeConstraint>();
             foreach (OptimizeConstraint constraint in constraints)
             {
@@ -1204,7 +1204,7 @@ namespace Gekko
                 for (int n = 0; n < constraint.cells.Count; n++)
                 {
                     int k = constraint.cells[n];
-                    w.target -= constraint.coefficients[n] * fixedPart[k]; //fixedPart is 0 for cells that are not exogenized
+                    w.target -= constraint.coefficients[n] * exoPart[k]; //exoPart is 0 for cells that are not exogenized
                     if (exo[k] == 1d) continue; //fully exogenized
                     w.cells.Add(k);
                     w.coefficients.Add(constraint.coefficients[n]);
@@ -1573,9 +1573,9 @@ namespace Gekko
         }
 
         /// <summary>
-        /// abs(sum - target) for each constraint, for the cells x + fixedPart (fixedPart may be null).
+        /// abs(sum - target) for each constraint, for the cells x + exoPart (exoPart may be null).
         /// </summary>
-        private static double[] GRASGaps(double[] x, double[] fixedPart, List<OptimizeConstraint> constraints)
+        private static double[] GRASGaps(double[] x, double[] exoPart, List<OptimizeConstraint> constraints)
         {
             double[] gaps = new double[constraints.Count];
             for (int c = 0; c < constraints.Count; c++)
@@ -1585,7 +1585,7 @@ namespace Gekko
                 for (int n = 0; n < constraint.cells.Count; n++)
                 {
                     int k = constraint.cells[n];
-                    double v = fixedPart == null ? x[k] : x[k] + fixedPart[k]; //the same as after adding the fixed parts back
+                    double v = exoPart == null ? x[k] : x[k] + exoPart[k]; //the same as after adding the fixed parts back
                     sum += constraint.coefficients[n] * v;
                 }
                 gaps[c] = Math.Abs(sum - constraint.target);
