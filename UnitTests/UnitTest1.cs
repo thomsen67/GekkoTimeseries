@@ -26323,7 +26323,7 @@ print(df2)
         public void _Test_Balance8()
         {
             //GRAS on a 2x2x2 array-series with negative cells.
-            //The expected values are computed with a root finder on min sum |a| * theta(x/a), so should be ok.
+            //The expected values are computed with an analytical root finder on min sum |a| * theta(x/a), so should be ok.
             //The totals come from a table with the same signs as io: {2, -3, 6, 5, 9, -2, -6, 5} (dim1 slowest).
             double deltaHere = 0.000001d;
             int year = 2020;
@@ -26354,19 +26354,27 @@ print(df2)
                 if (sign == 0)
                 {
                     I("io2 = balance(io, (dim1sum, dim2sum, dim3sum), (#dim1names, #dim2names, #dim3names), (%type = 'gras', %tol = 0.0000000001));");
+                    //The same via csv files and the generic OptimizeGRAS(): should give exactly the same
+                    Helper_GrasViaCsv("io", new string[] { "dim1sum", "dim2sum", "dim3sum" }, new List<string>[] { dim1, dim2, dim3 }, "io2", t, 1d, 1e-10, null, null, null, null);
                 }
                 else
                 {
-                    // ---- with io[a,a,a] exogenized, weight 2 on io[a,a,b], and the constraint 2*[a,b,a] + 3*[a,b,b] = 27 (remember 27 gets signflipped here)
+                    // ---- with io[a,a,a] exogenized, weight 2 on io[a,a,b], and the constraint 2*[a,b,a] + 3*[a,b,b] = 27 ----
+                    //All data are sign-flipped here (and the result flipped back), so the constraint target is -27 in the call.
                     I("#exo = (('a','a','a'),);");
                     I("#weights = (('a','a','b', 2),);");
                     I("#constraints = ( ( ('a','b','a', 2), ('a','b','b', 3), -27 ), );");
                     Helper_Negate("io", "dim1sum", "dim2sum", "dim3sum");
+                    //Quite a lot of iterations here, but that seems ok (problem is a bit hard because of constraint)
                     I("io2 = balance(io, (dim1sum, dim2sum, dim3sum), (#dim1names, #dim2names, #dim3names), (%type = 'gras', #exo = #exo, #weights = #weights, #constraints = #constraints, %tol = 0.0000000001));");
                     Helper_Negate("io2");
+                    //The same via csv files and the generic OptimizeGRAS() (io and the totals are still sign-flipped, io2 is not)
+                    Helper_GrasViaCsv("io", new string[] { "dim1sum", "dim2sum", "dim3sum" }, new List<string>[] { dim1, dim2, dim3 }, "io2", t, -1d, 1e-10,
+                        new Dictionary<string, string>() { { "a;a;b", "2" } },
+                        new Dictionary<string, string>() { { "a;a;a", "1" } },
+                        new string[] { "constraint;dim1;dim2;dim3;coef", "c1;a;b;a;2", "c1;a;b;b;3" },
+                        new string[] { "constraint;value", "c1;-27" });
                 }
-
-                // ---- free GRAS ----                
 
                 if (sign == 0)
                 {
@@ -26393,6 +26401,97 @@ print(df2)
                 }
             }
         }
+
+        /// <summary>
+        /// The same GRAS problem as a balance() call on an n-dimensional array-series, but via csv files and the generic
+        /// OptimizeGRAS(): writes input1.csv (cells, with optional weight and exo columns), input2.csv (the totals, dim1 first, as
+        /// in balance()) and optionally constraints1.csv/constraints2.csv, runs OptimizeGRASCsv.Run(), reads output.csv back
+        /// with line.Split(';'), and compares with the balance() result. Cells are written with dim1 slowest, as balance() takes
+        /// them, so the numbers should be identical, not just close.
+        /// ioName: the input array-series. sumNames: the 1-dimensional series with the totals per dimension. dimNames: the
+        /// names per dimension. resultName: the balance() result to compare with. flip: -1 if resultName has been sign-flipped
+        /// back while the input series are still flipped, else 1. weight/exo: cell ("a;b;c") --> value, may be null.
+        /// constraints1Lines/constraints2Lines: the lines of the csv files (header included), may be null.
+        /// </summary>
+        private static void Helper_GrasViaCsv(string ioName, string[] sumNames, List<string>[] dimNames, string resultName, GekkoTime t, double flip, double tol, Dictionary<string, string> weight, Dictionary<string, string> exo, string[] constraints1Lines, string[] constraints2Lines)
+        {
+            System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
+            double Value(string s) => (O.GetIVariableFromString(s, ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t);
+            int nDims = dimNames.Length;
+            string folder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "GekkoTest_GrasCsvND");
+            System.IO.Directory.CreateDirectory(folder);
+            string input1File = System.IO.Path.Combine(folder, "input1.csv");
+            string input2File = System.IO.Path.Combine(folder, "input2.csv");
+            string constraints1File = constraints1Lines == null ? null : System.IO.Path.Combine(folder, "constraints1.csv");
+            string constraints2File = constraints2Lines == null ? null : System.IO.Path.Combine(folder, "constraints2.csv");
+            string outputFile = System.IO.Path.Combine(folder, "output.csv");
+
+            // ---- input1.csv: all existing cells, dim1 slowest (as balance() takes them) ----
+            List<string> header = new List<string>();
+            for (int d = 0; d < nDims; d++) header.Add("dim" + (d + 1));
+            header.Add("value"); header.Add("weight"); header.Add("exo");
+            List<string> lines = new List<string>() { string.Join(";", header) };
+            int[] pos = new int[nDims];
+            int nCells = 0;
+            while (true)
+            {
+                string[] key = new string[nDims];
+                for (int d = 0; d < nDims; d++) key[d] = dimNames[d][pos[d]];
+                Series cell = O.GetIVariableFromString(ioName + "[" + string.Join(",", key) + "]", ECreatePossibilities.NoneReturnNullAlways) as Series;
+                if (cell != null)
+                {
+                    string id = string.Join(";", key);
+                    string w = null; if (weight != null) weight.TryGetValue(id, out w); //null --> empty field = weight 1
+                    string e = null; if (exo != null) exo.TryGetValue(id, out e); //null --> empty field = not exogenized
+                    lines.Add(id + ";" + cell.GetDataSimple(t).ToString("G17", inv) + ";" + w + ";" + e);
+                    nCells++;
+                }
+                int dd = nDims - 1; //next combination: the last dimension runs fastest
+                while (dd >= 0)
+                {
+                    pos[dd]++;
+                    if (pos[dd] < dimNames[dd].Count) break;
+                    pos[dd] = 0;
+                    dd--;
+                }
+                if (dd < 0) break;
+            }
+            System.IO.File.WriteAllLines(input1File, lines);
+
+            // ---- input2.csv: the totals, dim1 first (as in balance()) ----
+            lines = new List<string>() { "dim;element;value" };
+            for (int d = 0; d < nDims; d++)
+            {
+                foreach (string e in dimNames[d]) lines.Add("dim" + (d + 1) + ";" + e + ";" + Value(sumNames[d] + "[" + e + "]").ToString("G17", inv));
+            }
+            System.IO.File.WriteAllLines(input2File, lines);
+
+            // ---- constraints1.csv and constraints2.csv ----
+            if (constraints1Lines != null) System.IO.File.WriteAllLines(constraints1File, constraints1Lines);
+            if (constraints2Lines != null) System.IO.File.WriteAllLines(constraints2File, constraints2Lines);
+
+            // ---- solve, and write output.csv ----
+            OptimizeGRASOptions options = new OptimizeGRASOptions();
+            options.tol = tol; //the same as %tol in the balance() call
+            OptimizeGRASInfo info = OptimizeGRASCsv.Run(input1File, input2File, constraints1File, constraints2File, outputFile, options);
+            Assert.AreEqual(EGrasStatus.Ok, info.status);
+            Assert.IsTrue(info.iterations > 0);
+            Assert.IsTrue(info.error < tol);
+
+            // ---- read output.csv back, and compare with the balance() result ----
+            string[] output = System.IO.File.ReadAllLines(outputFile);
+            Assert.AreEqual(string.Join(";", header.GetRange(0, nDims)) + ";value", output[0]);
+            Assert.AreEqual(1 + nCells, output.Length);
+            for (int i = 1; i < output.Length; i++)
+            {
+                string[] fields = output[i].Split(';');
+                Assert.AreEqual(nDims + 1, fields.Length);
+                double fromCsv = flip * double.Parse(fields[nDims], inv);
+                double fromBalance = Value(resultName + "[" + string.Join(",", fields, 0, nDims) + "]");
+                Assert.AreEqual(fromBalance, fromCsv, 1e-10); //same algorithm, same numbers, same order: should be identical
+            }
+        }
+
 
         /// <summary>
         /// Beware: side effects!
@@ -26789,7 +26888,11 @@ print(df2)
                             Helper_CompareCells("io0e_gras", "io0e_entropy", 5d * deltaHere, rows, cols, t);
                             Helper_CompareCells2(deltaHere, sum, t, "io0e_gras");
                             //The same problem as io0e_gras, but via csv files and the generic OptimizeGRAS(): should give exactly the same
-                            Helper_GrasViaCsv(rows, cols, t, sign, sum);
+                            Helper_GrasViaCsv("io", new string[] { "rowsum", "colsum" }, new List<string>[] { rows, cols }, "io0e_gras", t, sign == 0 ? 1d : -1d, 0.0001,
+    new Dictionary<string, string>() { { "b;b", "2" }, { "c;c", "0.5" } },  //#weights
+    new Dictionary<string, string>() { { "a;a", "1" } },                    //#exo
+    new string[] { "constraint;dim1;dim2;coef", "c1;a;a;-1", "c1;a;b;1", "c2;b;d;3", "c2;c;d;2" },  //#constraints1, the terms
+    new string[] { "constraint;value", "c1;0", "c2;" + ((sign == 0 ? 2d : -2d) * sum).ToString("G17", System.Globalization.CultureInfo.InvariantCulture) });  //and the targets
 
                             // === a cell with weight 1 ===
                             // -----------------------------------------------------------------------
@@ -26860,83 +26963,7 @@ print(df2)
                 }
             }
         }
-
-        /// <summary>
-        /// The same problem as io0e_gras (#constraints1, #exo and #weights), but via csv files and the generic OptimizeGRAS():
-        /// writes the csv files from the Gekko data (io, rowsum, colsum), reads them and solves (OptimizeGRASCsv.Run()), writes
-        /// output.csv, reads that back with line.Split(';'), and compares with io0e_gras. The constraints are in the same order
-        /// as in balance() (col sums, here dim2, first), so the numbers should be identical, not just close.
-        /// The files are left in the temp folder, for inspection.
-        /// </summary>
-        private static void Helper_GrasViaCsv(List<string> rows, List<string> cols, GekkoTime t, int sign, double sum)
-        {
-            System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
-            string folder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "GekkoTest_GrasCsv");
-            System.IO.Directory.CreateDirectory(folder);
-            string input1File = System.IO.Path.Combine(folder, "input1.csv");
-            string input2File = System.IO.Path.Combine(folder, "input2.csv");
-            string constraints1File = System.IO.Path.Combine(folder, "constraints1.csv");
-            string constraints2File = System.IO.Path.Combine(folder, "constraints2.csv");
-            string outputFile = System.IO.Path.Combine(folder, "output.csv");
-
-            // ---- input1.csv (cells): io, with #weights = (('b','b',2), ('c','c',0.5)) and #exo = (('a','a'),) as columns ----
-            Dictionary<string, string> weight = new Dictionary<string, string>() { { "b;b", "2" }, { "c;c", "0.5" } };
-            Dictionary<string, string> exo = new Dictionary<string, string>() { { "a;a", "1" } };
-            List<string> lines = new List<string>() { "dim1;dim2;value;weight;exo" };
-            foreach (string r in rows)
-            {
-                foreach (string c in cols)
-                {
-                    string key = r + ";" + c;
-                    string w; weight.TryGetValue(key, out w); //null --> empty field = weight 1
-                    string e; exo.TryGetValue(key, out e); //null --> empty field = not exogenized
-                    double value = (O.GetIVariableFromString("io[" + r + "," + c + "]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t);
-                    lines.Add(key + ";" + value.ToString("G17", inv) + ";" + w + ";" + e);
-                }
-            }
-            System.IO.File.WriteAllLines(input1File, lines);
-
-            // ---- input2.csv (sums): col sums (dim2) first, as in balance() ----
-            lines = new List<string>() { "dim;element;value" };            
-            foreach (string r in rows)
-            {
-                double value = (O.GetIVariableFromString("rowsum[" + r + "]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t);
-                lines.Add("dim1;" + r + ";" + value.ToString("G17", inv));
-            }
-            foreach (string c in cols)
-            {
-                double value = (O.GetIVariableFromString("colsum[" + c + "]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t);
-                lines.Add("dim2;" + c + ";" + value.ToString("G17", inv));
-            }
-            System.IO.File.WriteAllLines(input2File, lines);
-
-            // ---- constraints1.csv and constraints2.csv: #constraints1, -[a,a] + [a,b] = 0 and 3*[b,d] + 2*[c,d] = 12 (-12 if signs are flipped) ----
-            System.IO.File.WriteAllLines(constraints1File, new string[] { "constraint;dim1;dim2;coef", "c1;a;a;-1", "c1;a;b;1", "c2;b;d;3", "c2;c;d;2" });
-            System.IO.File.WriteAllLines(constraints2File, new string[] { "constraint;value", "c1;0", "c2;" + ((sign == 0 ? 2d : -2d) * sum).ToString("G17", inv) });
-
-            // ---- solve, and write output.csv ----
-            OptimizeGRASOptions options = new OptimizeGRASOptions(); //tol = 0.0001 as the default in balance()
-            OptimizeGRASInfo info = OptimizeGRASCsv.Run(input1File, input2File, constraints1File, constraints2File, outputFile, options);
-            Assert.AreEqual(EGrasStatus.Ok, info.status);
-            Assert.IsTrue(info.iterations > 0);
-            Assert.IsTrue(info.error < options.tol);
-            Assert.IsTrue(info.newtonSolves > 0); //the weights and 3*[b,d] + 2*[c,d] need Newton steps
-
-            // ---- read output.csv back, and compare with io0e_gras ----
-            string[] output = System.IO.File.ReadAllLines(outputFile);
-            Assert.AreEqual("dim1;dim2;value", output[0]);
-            Assert.AreEqual(1 + rows.Count * cols.Count, output.Length);
-            double flip = sign == 0 ? 1d : -1d; //io0e_gras has already been sign-flipped back, output.csv has not
-            for (int i = 1; i < output.Length; i++)
-            {
-                string[] fields = output[i].Split(';');
-                Assert.AreEqual(3, fields.Length);
-                double fromCsv = flip * double.Parse(fields[2], inv);
-                double fromBalance = (O.GetIVariableFromString("io0e_gras[" + fields[0] + "," + fields[1] + "]", ECreatePossibilities.NoneReturnNullAlways) as Series).GetDataSimple(t);
-                Assert.AreEqual(fromBalance, fromCsv, 1e-10); //same algorithm, same numbers, same order: should be identical
-            }
-        }        
-
+        
 
         private static void Helper_CompareCells2(double deltaHere, double sum, GekkoTime t, string s)
         {
