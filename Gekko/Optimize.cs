@@ -340,7 +340,7 @@ namespace Gekko
                 //there for testing purposes.
                 //GRAS works directly on the table of cells and a table of linear constraints (no dense matrix)
                 //This is more efficient and lends itself more to dataframe input of cells
-                return OptimizeGRAS1(cells, rowSums, colSums, rowNames, colNames, constraints3, weights3, exo3, period, o);
+                return OptimizeGRASHelper2D(cells, rowSums, colSums, rowNames, colNames, constraints3, weights3, exo3, period, o);
             }
 
             double[,] a = cells.ToDense(ni, nj); //The other methods work on a dense matrix (non-existing cells are 0)
@@ -780,7 +780,7 @@ namespace Gekko
         /// calls OptimizeGRASCore(). Rows are dim1 and cols are dim2. The row sums (dim1) come first in input2, so they are
         /// adjusted first. #exo (optionally with a factor) and #weights become the exo and weight columns of input1.
         /// </summary>
-        private static double[] OptimizeGRAS1(OptimizeCells cells, double[] rowSums, double[] colSums, List<string> rowNames, List<string> colNames, IVariable constraints3, IVariable weights3, IVariable exo3, string period, OptimizerOptions o)
+        private static double[] OptimizeGRASHelper2D(OptimizeCells cells, double[] rowSums, double[] colSums, List<string> rowNames, List<string> colNames, IVariable constraints3, IVariable weights3, IVariable exo3, string period, OptimizerOptions o)
         {
             int ni = rowNames.Count;
             int nj = colNames.Count;
@@ -928,7 +928,7 @@ namespace Gekko
             options.tol = o.toleranceAbsolute;
             options.dimLabels = new string[] { "row", "col" }; //for messages, e.g. "row 'a'"
             OptimizeGRASInfo info;
-            OptimizeGRASOutput output = OptimizeGRASCore(input1, input2, constraints1, constraints2, options, out info);
+            OptimizeGRASOutput output = OptimizeGRAS(input1, input2, constraints1, constraints2, options, out info);
             double[] xResult = output.value; //in the same order as the cells
             string sExtra = null;
             if (nExtraConstraints > 0) sExtra += " with " + nExtraConstraints + " constraint" + G.S(nExtraConstraints);
@@ -1038,83 +1038,24 @@ namespace Gekko
         /// moves less (weight 2 = half as much in log terms), weight &lt; 1: it moves more (a weight going to infinity amounts
         /// to exo = 1). null: all weights are 1.
         /// </summary>
-        public static OptimizeGRASOutput OptimizeGRASCore(OptimizeGRASInput1 input1, OptimizeGRASInput2 input2, OptimizeGRASConstraints1 constraints1, OptimizeGRASConstraints2 constraints2, OptimizeGRASOptions options, out OptimizeGRASInfo info)
+        public static OptimizeGRASOutput OptimizeGRAS(OptimizeGRASInput1 input1, OptimizeGRASInput2 input2, OptimizeGRASConstraints1 constraints1, OptimizeGRASConstraints2 constraints2, OptimizeGRASOptions options, out OptimizeGRASInfo info)
         {
-            //
-            // This is the 'real' generic GRAS algorithm.
-            //
+            // ---------------------------------------------------------------------------------------------------------------------------
+            // This is the 'real' generic GRAS algorithm for any dimensionality and csv/dataframe-like input structure regarding 'cells'
+            // ---------------------------------------------------------------------------------------------------------------------------
+
             if (options == null) options = new OptimizeGRASOptions();
             info = new OptimizeGRASInfo(); //iterations = -1 (failure) until converged, status = Ok
 
             //From names to numbers, once: the constraints as lists of cell numbers and coefficients (also checks the tables)
-            List<OptimizeConstraint> constraints = GRASBuildConstraints(input1, input2, constraints1, constraints2, options);
+            List<OptimizeConstraint> constraints = GRASHandleConstraints1(input1, input2, constraints1, constraints2, options);
             double[] x0 = input1.value;
             double[] exo = input1.exo;
             double[] weights = input1.weight;
             double[] x = (double[])x0.Clone();
-
-            //Weights: one per cell, all > 0. If they are all 1, it is the same as no weights (null), and null lets sum
-            //constraints skip the check for different sizes.
-            if (weights != null)
-            {
-                if (weights.Length != x.Length) new Error("#weights: expected one weight per cell (" + x.Length + "), got " + weights.Length);
-                bool allOnes = true;
-                for (int k = 0; k < weights.Length; k++)
-                {
-                    if (G.IsNumericalError(weights[k]) || weights[k] <= 0d) new Error("#weights: a weight must be > 0 (and not missing or infinite), got " + weights[k]);
-                    if (weights[k] != 1d) allOnes = false;
-                }
-                if (allOnes) weights = null;
-            }
-
-            //Exogenization: one factor per cell, between 0 and 1. If they are all 0, it is the same as no exo (null).
-            if (exo != null)
-            {
-                if (exo.Length != x.Length) new Error("#exo: expected one factor per cell (" + x.Length + "), got " + exo.Length);
-                bool allZeros = true;
-                for (int k = 0; k < exo.Length; k++)
-                {
-                    if (G.IsNumericalError(exo[k]) || exo[k] < 0d || exo[k] > 1d) new Error("#exo factor must be between 0 and 1, got " + exo[k]);
-                    if (exo[k] != 0d) allZeros = false;
-                }
-                if (allZeros) exo = null;
-            }
-
-            //Exogenized cells: fixedPart[k] = exo[k] * x0[k] is held fixed, and x[k] = x0[k] - fixedPart[k] is balanced.
-            //A fully exogenized cell (exo[k] = 1) has nothing left to balance, so it is left out of the working constraints.
-            double[] fixedPart = null; //stays null if nothing is exogenized
-            if (exo != null)
-            {
-                fixedPart = new double[x.Length];
-                for (int k = 0; k < x.Length; k++)
-                {
-                    if (exo[k] == 0d) continue; //not exogenized
-                    fixedPart[k] = exo[k] * x0[k];
-                    x[k] = x0[k] - fixedPart[k]; //the free part (0 if exo[k] = 1)
-                }
-            }
-
-            List<OptimizeConstraint> work = constraints; //working constraints, with the fixed parts subtracted from the targets
-            if (fixedPart != null)
-            {
-                work = new List<OptimizeConstraint>();
-                foreach (OptimizeConstraint constraint in constraints)
-                {
-                    OptimizeConstraint w = new OptimizeConstraint();
-                    w.name = constraint.name;
-                    w.target = constraint.target;
-                    w.dim = constraint.dim;
-                    for (int n = 0; n < constraint.cells.Count; n++)
-                    {
-                        int k = constraint.cells[n];
-                        w.target -= constraint.coefficients[n] * fixedPart[k]; //fixedPart is 0 for cells that are not exogenized
-                        if (exo[k] == 1d) continue; //fully exogenized
-                        w.cells.Add(k);
-                        w.coefficients.Add(constraint.coefficients[n]);
-                    }
-                    work.Add(w);
-                }
-            }
+            weights = GRASHandleWeights(weights, x);
+            double[] fixedPart = GRASHandleExo(x0, ref exo, x);
+            List<OptimizeConstraint> work = GRASHandleConstraints2(constraints, exo, fixedPart);
 
             //Blocks whose totals do not match, seen already in the start values: no point in iterating
             info.blockProblems = GRASCheckBlocks(x, work, options);
@@ -1181,13 +1122,91 @@ namespace Gekko
             return output;
         }
 
+        private static List<OptimizeConstraint> GRASHandleConstraints2(List<OptimizeConstraint> constraints, double[] exo, double[] fixedPart)
+        {
+            List<OptimizeConstraint> work = constraints; //working constraints, with the fixed parts subtracted from the targets
+            if (fixedPart != null)
+            {
+                work = new List<OptimizeConstraint>();
+                foreach (OptimizeConstraint constraint in constraints)
+                {
+                    OptimizeConstraint w = new OptimizeConstraint();
+                    w.name = constraint.name;
+                    w.target = constraint.target;
+                    w.dim = constraint.dim;
+                    for (int n = 0; n < constraint.cells.Count; n++)
+                    {
+                        int k = constraint.cells[n];
+                        w.target -= constraint.coefficients[n] * fixedPart[k]; //fixedPart is 0 for cells that are not exogenized
+                        if (exo[k] == 1d) continue; //fully exogenized
+                        w.cells.Add(k);
+                        w.coefficients.Add(constraint.coefficients[n]);
+                    }
+                    work.Add(w);
+                }
+            }
+
+            return work;
+        }
+
+        private static double[] GRASHandleExo(double[] x0, ref double[] exo, double[] x)
+        {
+            //Exogenization: one factor per cell, between 0 and 1. If they are all 0, it is the same as no exo (null).
+            if (exo != null)
+            {
+                if (exo.Length != x.Length) new Error("#exo: expected one factor per cell (" + x.Length + "), got " + exo.Length);
+                bool allZeros = true;
+                for (int k = 0; k < exo.Length; k++)
+                {
+                    if (G.IsNumericalError(exo[k]) || exo[k] < 0d || exo[k] > 1d) new Error("#exo factor must be between 0 and 1, got " + exo[k]);
+                    if (exo[k] != 0d) allZeros = false;
+                }
+                if (allZeros) exo = null;
+            }
+
+            //Exogenized cells: fixedPart[k] = exo[k] * x0[k] is held fixed, and x[k] = x0[k] - fixedPart[k] is balanced.
+            //A fully exogenized cell (exo[k] = 1) has nothing left to balance, so it is left out of the working constraints.
+            double[] fixedPart = null; //stays null if nothing is exogenized
+            if (exo != null)
+            {
+                fixedPart = new double[x.Length];
+                for (int k = 0; k < x.Length; k++)
+                {
+                    if (exo[k] == 0d) continue; //not exogenized
+                    fixedPart[k] = exo[k] * x0[k];
+                    x[k] = x0[k] - fixedPart[k]; //the free part (0 if exo[k] = 1)
+                }
+            }
+
+            return fixedPart;
+        }
+
+        private static double[] GRASHandleWeights(double[] weights, double[] x)
+        {
+            //Weights: one per cell, all > 0. If they are all 1, it is the same as no weights (null), and null lets sum
+            //constraints skip the check for different sizes.
+            if (weights != null)
+            {
+                if (weights.Length != x.Length) new Error("#weights: expected one weight per cell (" + x.Length + "), got " + weights.Length);
+                bool allOnes = true;
+                for (int k = 0; k < weights.Length; k++)
+                {
+                    if (G.IsNumericalError(weights[k]) || weights[k] <= 0d) new Error("#weights: a weight must be > 0 (and not missing or infinite), got " + weights[k]);
+                    if (weights[k] != 1d) allOnes = false;
+                }
+                if (allOnes) weights = null;
+            }
+
+            return weights;
+        }
+
         private const string grasSep = "\u001f"; //separates the elements of a cell in the internal keys (cannot be part of a name)
 
         /// <summary>
         /// Checks the tables, and turns them into a list of linear constraints on the cell numbers (0, 1, ... in the order of
         /// input1): first the totals (input2, dim = 0, 1, ... for dim1, dim2, ...), then the extra constraints (dim = -1).
         /// </summary>
-        private static List<OptimizeConstraint> GRASBuildConstraints(OptimizeGRASInput1 input1, OptimizeGRASInput2 input2, OptimizeGRASConstraints1 constraints1, OptimizeGRASConstraints2 constraints2, OptimizeGRASOptions options)
+        private static List<OptimizeConstraint> GRASHandleConstraints1(OptimizeGRASInput1 input1, OptimizeGRASInput2 input2, OptimizeGRASConstraints1 constraints1, OptimizeGRASConstraints2 constraints2, OptimizeGRASOptions options)
         {
             // ---------- input1: the cells ----------
             if (input1 == null || input1.value == null) new Error("GRAS: input1 (the cells) is missing");
@@ -1945,7 +1964,7 @@ namespace Gekko
             OptimizeGRASConstraints1 constraints1 = constraints1File == null ? null : ReadConstraints1(constraints1File);
             OptimizeGRASConstraints2 constraints2 = constraints2File == null ? null : ReadConstraints2(constraints2File);
             OptimizeGRASInfo info;
-            OptimizeGRASOutput output = Optimize.OptimizeGRASCore(input1, input2, constraints1, constraints2, options, out info);
+            OptimizeGRASOutput output = Optimize.OptimizeGRAS(input1, input2, constraints1, constraints2, options, out info);
             if (outputFile != null) WriteOutput(outputFile, output);
             return info;
         }
